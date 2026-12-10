@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>QuietCam — 無音高画質カメラ</title>
+  <meta name="description" content="シャッター音なしで高画質撮影できるApple風無音カメラPWA。iPhone・Android対応、ホーム画面に追加して無料で使えます。" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="QuietCam" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <h1 class="sr-only">QuietCam — シャッター音なし高画質無音カメラ</h1>
+
+  <div id="camera-app" class="camera-shell">
+    <!-- Silent Screen Flash & Shutter Blink Overlays -->
+    <div id="screen-flash-overlay" class="screen-flash-overlay" aria-hidden="true"></div>
+    <div id="shutter-blink-overlay" class="shutter-blink-overlay" aria-hidden="true"></div>
+
+    <!-- Top Control Bar -->
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <button id="flash-btn" class="icon-pill-btn" type="button" aria-label="フラッシュ切替" data-flash="off">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            <line class="flash-slash" x1="3" y1="3" x2="21" y2="21" />
+          </svg>
+          <span id="flash-badge-label" class="icon-pill-sub">オフ</span>
+        </button>
+        <span id="silent-status-pill" class="silent-pill" title="OSシャッターAPIを使わない完全無音キャプチャ">無音 · SILENT</span>
+      </div>
+
+      <button id="chevron-toggle-btn" class="chevron-btn" type="button" aria-label="詳細コントロールを開く" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="18 15 12 9 6 15" />
+        </svg>
+      </button>
+
+      <div class="top-bar-right">
+        <button id="quality-badge-btn" class="quality-badge-btn" type="button" aria-label="画質・形式切替">4K</button>
+        <button id="settings-btn" class="icon-circle-btn" type="button" aria-label="設定を開く">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Recording Timer Pill (Video mode active) -->
+      <div id="rec-timer-pill" class="rec-timer-pill" aria-live="polite">
+        <span class="rec-dot"></span>
+        <span id="rec-timer-text">00:00</span>
+      </div>
+    </header>
+
+    <!-- Viewfinder Stage -->
+    <main class="viewfinder-stage">
+      <div id="viewfinder" class="viewfinder" data-aspect="4:3">
+        <video id="camera-video" class="camera-video" autoplay playsinline muted></video>
+
+        <!-- 3x3 Rule of Thirds Grid -->
+        <div id="grid-overlay" class="grid-overlay" aria-hidden="true">
+          <span class="grid-line grid-v1"></span>
+          <span class="grid-line grid-v2"></span>
+          <span class="grid-line grid-h1"></span>
+          <span class="grid-line grid-h2"></span>
+        </div>
+
+        <!-- Apple Horizon Level -->
+        <div id="horizon-overlay" class="horizon-overlay" aria-hidden="true">
+          <span class="horizon-guide-left"></span>
+          <span id="horizon-line" class="horizon-line"></span>
+          <span class="horizon-guide-right"></span>
+        </div>
+
+        <!-- AE/AF Lock Banner -->
+        <div id="aeaf-lock-banner" class="aeaf-lock-banner" role="status">AE/AF ロック</div>
+
+        <!-- Tap-to-Focus Reticle + Apple Sun EV Slider -->
+        <div id="focus-reticle" class="focus-reticle" aria-hidden="true">
+          <div class="focus-box">
+            <span class="focus-tick-top"></span>
+            <span class="focus-tick-bottom"></span>
+            <span class="focus-tick-left"></span>
+            <span class="focus-tick-right"></span>
+          </div>
+          <div id="focus-sun-track" class="focus-sun-track">
+            <div class="focus-sun-line"></div>
+            <div id="focus-sun-thumb" class="focus-sun-thumb">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="12" r="4.2" />
+                <path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </div>
+            <span id="focus-ev-label" class="focus-ev-label">0.0</span>
+          </div>
+        </div>
+
+        <!-- Silent Countdown Overlay -->
+        <div id="countdown-overlay" class="countdown-overlay" aria-live="assertive">
+          <span id="countdown-number" class="countdown-number">3</span>
+        </div>
+
+        <!-- Permission / Fallback Overlay -->
+        <div id="permission-overlay" class="permission-overlay" role="dialog" aria-modal="false">
+          <div class="permission-card">
+            <div class="permission-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+            </div>
+            <h2 id="permission-title">カメラへのアクセスが必要です</h2>
+            <p id="permission-desc">ブラウザのカメラアクセスを許可すると高画質・無音撮影を開始できます。</p>
+            <div class="permission-actions">
+              <button id="retry-camera-btn" class="primary-pill-btn" type="button">カメラを再試行</button>
+              <button id="demo-camera-btn" class="secondary-pill-btn" type="button">デモカメラで試す</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Curved Zoom Arc Dial (appears during drag / pinch) -->
+        <div id="zoom-arc-dial" class="zoom-arc-dial" aria-hidden="true">
+          <div id="zoom-arc-value" class="zoom-arc-value">1.0×</div>
+          <div class="zoom-arc-window">
+            <div id="zoom-arc-ticks" class="zoom-arc-ticks"></div>
+            <div class="zoom-arc-needle"></div>
+          </div>
+        </div>
+
+        <!-- Floating Quick Zoom Pills -->
+        <div id="zoom-pill-row" class="zoom-pill-row" role="group" aria-label="ズーム倍率">
+          <button class="zoom-pill is-active" type="button" data-zoom="1">1×</button>
+          <button class="zoom-pill" type="button" data-zoom="2">2</button>
+          <button class="zoom-pill" type="button" data-zoom="3">3</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Expandable iOS Chevron Control Tray -->
+    <section id="chevron-tray" class="chevron-tray" aria-label="撮影詳細設定">
+      <div class="tray-quick-row">
+        <button id="tray-flash-btn" class="tray-chip-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
+          <span class="tray-chip-value">フラッシュオフ</span>
+        </button>
+        <button id="tray-aspect-btn" class="tray-chip-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /></svg>
+          <span class="tray-chip-value">4:3</span>
+        </button>
+        <button id="tray-timer-btn" class="tray-chip-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8" /><polyline points="12 9 12 13 14.5 14.5" /><line x1="9" y1="2" x2="15" y2="2" /></svg>
+          <span class="tray-chip-value">オフ</span>
+        </button>
+        <button id="tray-grid-btn" class="tray-chip-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" /><line x1="15" y1="3" x2="15" y2="21" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="3" y1="15" x2="21" y2="15" /></svg>
+          <span class="tray-chip-value">グリッド</span>
+        </button>
+        <button id="tray-level-btn" class="tray-chip-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="8" y2="12" /><line x1="16" y1="12" x2="21" y2="12" /><circle cx="12" cy="12" r="2.5" /></svg>
+          <span class="tray-chip-value">水平器</span>
+        </button>
+        <button id="tray-mic-btn" class="tray-chip-btn" type="button" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /></svg>
+          <span class="tray-chip-value">無音録画</span>
+        </button>
+      </div>
+
+      <!-- Exposure Compensation Bar -->
+      <div class="tray-ev-row">
+        <span class="tray-ev-label">露出</span>
+        <input id="tray-ev-slider" class="tray-ev-slider" type="range" min="-2" max="2" step="0.1" value="0" aria-label="露出補正" />
+        <button id="tray-ev-reset" class="tray-ev-reset" type="button" title="露出を0に戻す">
+          <span id="tray-ev-value">±0.0</span>
+        </button>
+      </div>
+
+      <!-- Photographic Style Filter Filmstrip -->
+      <div id="filter-strip" class="filter-strip" role="radiogroup" aria-label="カラーフィルター"></div>
+    </section>
+
+    <!-- Bottom Mode Strip & Shutter Deck -->
+    <footer class="camera-deck">
+      <nav id="mode-strip" class="mode-strip" aria-label="撮影モード">
+        <button class="mode-btn" type="button" data-mode="video">ビデオ</button>
+        <button class="mode-btn is-active" type="button" data-mode="photo">写真</button>
+        <button class="mode-btn" type="button" data-mode="square">スクエア</button>
+        <button class="mode-btn" type="button" data-mode="burst">連写</button>
+      </nav>
+
+      <div class="shutter-row">
+        <button id="gallery-thumb-btn" class="gallery-thumb-btn" type="button" aria-label="撮影ライブラリを開く">
+          <img id="gallery-thumb-img" alt="最新の撮影写真" hidden />
+          <svg class="gallery-empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
+          <span id="gallery-count-badge" class="gallery-count-badge" hidden>0</span>
+        </button>
+
+        <button id="shutter-btn" class="shutter-btn" type="button" data-mode="photo" aria-label="無音シャッター">
+          <span id="shutter-inner" class="shutter-inner">
+            <span id="burst-counter" class="burst-counter"></span>
+          </span>
+        </button>
+
+        <button id="flip-camera-btn" class="flip-btn" type="button" aria-label="カメラを反転">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 10a8 8 0 0 0-14.9-3M4 4v4h4" />
+            <path d="M4 14a8 8 0 0 0 14.9 3M20 20v-4h-4" />
+          </svg>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Floating Apple Toast -->
+    <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
+
+    <!-- Settings Bottom Sheet -->
+    <div id="settings-modal" class="sheet-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+      <div class="sheet-panel">
+        <div class="sheet-handle"></div>
+        <header class="sheet-header">
+          <h2 id="settings-heading">カメラ設定</h2>
+          <button id="settings-close-btn" class="sheet-done-btn" type="button">完了</button>
+        </header>
+
+        <div class="sheet-body">
+          <section class="settings-group">
+            <h3 class="settings-group-title">画質・フォーマット</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-resolution">解像度</label>
+                <select id="setting-resolution" class="ios-select">
+                  <option value="max">最高画質 (4K / センサー最大)</option>
+                  <option value="hd">高画質 (FHD 1080p)</option>
+                  <option value="std">標準 (HD 960p)</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <label for="setting-format">保存形式</label>
+                <select id="setting-format" class="ios-select">
+                  <option value="jpeg98">JPEG 最高画質 (98%)</option>
+                  <option value="png">PNG (無劣化・大容量)</option>
+                  <option value="jpeg90">JPEG 標準 (90%)</option>
+                </select>
+              </div>
+              <div id="setting-lens-row" class="settings-row" hidden>
+                <label for="setting-lens-select">背面レンズ選択</label>
+                <select id="setting-lens-select" class="ios-select"></select>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">構図・カメラ操作</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-mirror-front">前面カメラを左右反転</label>
+                <input id="setting-mirror-front" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-grid">グリッド（三分割線）</label>
+                <input id="setting-grid" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <label for="setting-level">水平器（電子レベル）</label>
+                <input id="setting-level" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <label for="setting-video-audio">動画撮影時にマイク録音</label>
+                <input id="setting-video-audio" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <label for="setting-auto-download">撮影直後に自動ダウンロード</label>
+                <input id="setting-auto-download" class="ios-switch" type="checkbox" />
+              </div>
+            </div>
+            <p class="settings-hint">
+              ※ iPhoneをお使いの場合、撮影した写真は自動でアプリ内ギャラリーに保存されます。ギャラリー右下の「保存 / 共有」→「画像を保存」からiPhoneの写真アプリへ直接保存できます。
+            </p>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">ホーム画面に追加（アプリ化・無料）</h3>
+            <div class="settings-card">
+              <button id="pwa-install-btn" class="settings-action-btn is-accent" type="button" hidden>
+                この端末にQuietCamをインストール
+              </button>
+              <div id="pwa-guide-ios" class="pwa-guide-item">
+                <strong>iPhone (Safari)</strong>
+                <span>画面下の共有アイコン「□↑」→「ホーム画面に追加」をタップすると、通常のカメラアプリと同じように全画面で起動できます。</span>
+              </div>
+              <div id="pwa-guide-android" class="pwa-guide-item">
+                <strong>Android (Chrome)</strong>
+                <span>右上のメニュー「⋮」→「ホーム画面に追加」または「アプリをインストール」を選択してください。</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">ライブラリ・テスト</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <span>アプリ内保存容量</span>
+                <strong id="settings-storage-info" class="settings-meta">0件（0 B）</strong>
+              </div>
+              <button id="settings-clear-all-btn" class="settings-action-btn is-danger" type="button">
+                保存済みメディアをすべて削除
+              </button>
+              <button id="settings-demo-toggle-btn" class="settings-action-btn" type="button">
+                デモカメラを起動
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- In-App Apple Photos-style Gallery Modal -->
+    <div id="gallery-modal" class="gallery-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-label="撮影ギャラリー">
+      <header class="gallery-header">
+        <button id="gallery-close-btn" class="gallery-nav-btn" type="button">閉じる</button>
+        <div class="gallery-title-group">
+          <h2>ライブラリ</h2>
+          <p id="gallery-summary-text">0件</p>
+        </div>
+        <button id="gallery-select-btn" class="gallery-nav-btn" type="button">選択</button>
+      </header>
+
+      <div class="gallery-scroll">
+        <div id="gallery-empty" class="gallery-empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
+          <p>撮影した写真や無音ビデオがここに保存されます</p>
+        </div>
+        <div id="gallery-grid" class="gallery-grid"></div>
+      </div>
+
+      <footer id="gallery-grid-actions" class="gallery-bottom-bar" hidden>
+        <button id="gallery-grid-share-btn" class="primary-pill-btn" type="button" disabled>保存 / 共有</button>
+        <button id="gallery-grid-download-btn" class="secondary-pill-btn" type="button" disabled>DL</button>
+        <button id="gallery-grid-delete-btn" class="danger-pill-btn" type="button" disabled>削除</button>
+      </footer>
+
+      <!-- Full-screen Lightbox View -->
+      <div id="lightbox-view" class="lightbox-view" aria-hidden="true">
+        <header class="lightbox-header">
+          <button id="lightbox-back-btn" class="gallery-nav-btn" type="button">戻る</button>
+          <span id="lightbox-counter" class="lightbox-counter">1 / 1</span>
+          <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+          </button>
+        </header>
+
+        <div id="lightbox-stage" class="lightbox-stage">
+          <button id="lightbox-prev-btn" class="lightbox-step-btn is-prev" type="button" aria-label="前へ">‹</button>
+          <img id="lightbox-img" class="lightbox-media" alt="撮影プレビュー" hidden />
+          <video id="lightbox-video" class="lightbox-media" controls playsinline hidden></video>
+          <button id="lightbox-next-btn" class="lightbox-step-btn is-next" type="button" aria-label="次へ">›</button>
+        </div>
+
+        <aside id="lightbox-info-drawer" class="lightbox-info-drawer">
+          <h3>撮影詳細</h3>
+          <div id="lightbox-info-list" class="lightbox-info-list"></div>
+        </aside>
+
+        <footer class="lightbox-actions">
+          <button id="lightbox-share-btn" class="primary-pill-btn" type="button">カメラロールに保存 / 共有</button>
+          <button id="lightbox-download-btn" class="secondary-pill-btn" type="button">保存</button>
+          <button id="lightbox-delete-btn" class="danger-pill-btn" type="button">削除</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- iOS-style Confirmation Dialog -->
+    <div id="confirm-dialog" class="confirm-dialog" aria-hidden="true" role="alertdialog" aria-modal="true">
+      <div class="confirm-sheet">
+        <div class="confirm-copy">
+          <h3 id="confirm-dialog-title">確認</h3>
+          <p id="confirm-dialog-desc"></p>
+        </div>
+        <button id="confirm-dialog-ok" class="confirm-btn is-destructive" type="button">削除する</button>
+        <button id="confirm-dialog-cancel" class="confirm-btn is-cancel" type="button">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
