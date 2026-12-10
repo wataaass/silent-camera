@@ -1726,6 +1726,48 @@ body {
   -webkit-backdrop-filter: blur(20px);
 }
 
+.gallery-unsaved-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: rgba(28, 28, 30, 0.96);
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.1);
+}
+
+.gallery-unsaved-bar[hidden] {
+  display: none;
+}
+
+.gallery-unsaved-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+  font-variant-numeric: tabular-nums;
+}
+
+.gallery-unsaved-btn {
+  appearance: none;
+  border: none;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--accent-yellow);
+  color: #000000;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, opacity 0.16s ease;
+}
+
+.gallery-unsaved-btn:active {
+  transform: scale(0.95);
+}
+
 .gallery-title-group {
   text-align: center;
 }
@@ -1834,6 +1876,27 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.gallery-saved-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(52, 199, 89, 0.92);
+  color: #000000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.gallery-saved-badge svg {
+  width: 11px;
+  height: 11px;
+}
+
 .gallery-check {
   position: absolute;
   top: 6px;
@@ -1933,7 +1996,14 @@ body {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+  touch-action: none;
+  transform-origin: center center;
+  will-change: transform;
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lightbox-media.is-pinching {
+  transition: none;
 }
 
 .lightbox-media.is-zoomed {

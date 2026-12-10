@@ -2,6 +2,9 @@ import {
   listMediaItems,
   countMediaItems,
   deleteMediaItems,
+  getMediaBlob,
+  hydrateMediaItems,
+  markMediaSaved,
   shareMediaItems,
   downloadMediaItem,
   formatBytes,
@@ -21,6 +24,9 @@ export class GalleryController {
     this.closeBtn = document.getElementById('gallery-close-btn');
     this.selectBtn = document.getElementById('gallery-select-btn');
     this.summaryEl = document.getElementById('gallery-summary-text');
+    this.unsavedBarEl = document.getElementById('gallery-unsaved-bar');
+    this.unsavedLabelEl = document.getElementById('gallery-unsaved-label');
+    this.saveUnsavedBtn = document.getElementById('gallery-save-unsaved-btn');
     this.gridEl = document.getElementById('gallery-grid');
     this.emptyEl = document.getElementById('gallery-empty');
     this.gridActionsEl = document.getElementById('gallery-grid-actions');
@@ -58,16 +64,26 @@ export class GalleryController {
     this.selectedIds = new Set();
     this.activeIndex = -1;
     this.isZoomed = false;
+    this.lightboxScale = 1;
     this._thumbUrls = [];
     this._activeMediaUrl = null;
+    this._activeBlob = null;
+    this._lightboxReqId = 0;
     this._confirmResolver = null;
 
     this._bindEvents();
   }
 
   _bindEvents() {
-    this.closeBtn.addEventListener('click', () => this.close());
+    this.closeBtn.addEventListener('click', () => {
+      if (this.selectMode) {
+        this.toggleSelectAll();
+      } else {
+        this.close();
+      }
+    });
     this.selectBtn.addEventListener('click', () => this.toggleSelectMode());
+    this.saveUnsavedBtn?.addEventListener('click', () => this._shareUnsaved());
 
     this.gridShareBtn.addEventListener('click', () => this._shareSelected());
     this.gridDownloadBtn.addEventListener('click', () => this._downloadSelected());
@@ -82,47 +98,108 @@ export class GalleryController {
     this.lightboxDownloadBtn.addEventListener('click', () => this._downloadCurrent());
     this.lightboxDeleteBtn.addEventListener('click', () => this._deleteCurrent());
 
-    // Double tap / double click zoom on lightbox image
+    // Double tap / double click zoom toggle (1x <-> 2.2x) on lightbox image
     let lastTap = 0;
+    let wasPinchSession = false;
     this.lightboxImgEl.addEventListener('click', () => {
+      if (wasPinchSession) return;
       const now = Date.now();
       if (now - lastTap < 300) {
-        this.isZoomed = !this.isZoomed;
-        this.lightboxImgEl.classList.toggle('is-zoomed', this.isZoomed);
+        const nextScale = this.lightboxScale > 1.05 ? 1 : 2.2;
+        this._applyLightboxTransform(nextScale);
       }
       lastTap = now;
     });
 
-    // Horizontal swipe in lightbox
+    // Touch gestures in lightbox: 2-finger pinch zoom (1x..4x), horizontal swipe step, swipe-down to close
     let touchStartX = 0;
     let touchStartY = 0;
+    let isPinching = false;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+
+    const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
     this.lightboxStageEl.addEventListener(
       'touchstart',
       (e) => {
-        if (e.touches.length !== 1) return;
-        touchStartX = e.touches[0].clientX;
-        touchStartY = e.touches[0].clientY;
-      },
-      { passive: true }
-    );
-    this.lightboxStageEl.addEventListener(
-      'touchend',
-      (e) => {
-        if (this.isZoomed || e.changedTouches.length !== 1) return;
-        const dx = e.changedTouches[0].clientX - touchStartX;
-        const dy = e.changedTouches[0].clientY - touchStartY;
-        if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-          this.stepLightbox(dx < 0 ? 1 : -1);
+        const activeItem = this.items[this.activeIndex];
+        if (e.touches.length === 2 && activeItem?.type !== 'video') {
+          isPinching = true;
+          wasPinchSession = true;
+          pinchStartDist = getTouchDist(e.touches[0], e.touches[1]);
+          pinchStartScale = this.lightboxScale || 1;
+          this.lightboxImgEl.classList.add('is-pinching');
+          return;
+        }
+        if (e.touches.length === 1 && !wasPinchSession) {
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
         }
       },
       { passive: true }
     );
+
+    this.lightboxStageEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (isPinching && e.touches.length === 2 && pinchStartDist > 0) {
+          e.preventDefault();
+          const dist = getTouchDist(e.touches[0], e.touches[1]);
+          const nextScale = Math.max(1, Math.min(4, pinchStartScale * (dist / pinchStartDist)));
+          this._applyLightboxTransform(nextScale);
+        }
+      },
+      { passive: false }
+    );
+
+    const endStageTouch = (e) => {
+      if (isPinching && e.touches.length < 2) {
+        isPinching = false;
+        pinchStartDist = 0;
+        this.lightboxImgEl.classList.remove('is-pinching');
+        if (this.lightboxScale < 1.08) {
+          this._applyLightboxTransform(1);
+        }
+      }
+
+      if (e.touches.length === 0) {
+        if (wasPinchSession) {
+          setTimeout(() => {
+            wasPinchSession = false;
+          }, 80);
+          return;
+        }
+        if (this.lightboxScale <= 1.05 && e.changedTouches.length === 1) {
+          const dx = e.changedTouches[0].clientX - touchStartX;
+          const dy = e.changedTouches[0].clientY - touchStartY;
+          if (dy > 85 && dy > Math.abs(dx) * 1.5) {
+            this.closeLightbox();
+            return;
+          }
+          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+            this.stepLightbox(dx < 0 ? 1 : -1);
+          }
+        }
+      }
+    };
+
+    this.lightboxStageEl.addEventListener('touchend', endStageTouch, { passive: true });
+    this.lightboxStageEl.addEventListener('touchcancel', endStageTouch, { passive: true });
 
     this.confirmCancelBtn.addEventListener('click', () => this._resolveConfirm(false));
     this.confirmOkBtn.addEventListener('click', () => this._resolveConfirm(true));
     this.confirmOverlayEl.addEventListener('click', (e) => {
       if (e.target === this.confirmOverlayEl) this._resolveConfirm(false);
     });
+  }
+
+  _applyLightboxTransform(scale) {
+    const clamped = Math.max(1, Math.min(4, scale || 1));
+    this.lightboxScale = clamped;
+    this.isZoomed = clamped > 1.05;
+    this.lightboxImgEl.classList.toggle('is-zoomed', this.isZoomed);
+    this.lightboxImgEl.style.transform = clamped > 1.01 ? `scale(${clamped.toFixed(3)})` : '';
   }
 
   isOpen() {
@@ -134,7 +211,7 @@ export class GalleryController {
     this.modalEl.classList.add('is-open');
     this.modalEl.setAttribute('aria-hidden', 'false');
     if (openLatest && this.items.length > 0) {
-      this.openLightbox(0);
+      await this.openLightbox(0);
     }
   }
 
@@ -181,6 +258,42 @@ export class GalleryController {
     }
   }
 
+  _updateUnsavedBar() {
+    if (!this.unsavedBarEl) return;
+    const unsavedCount = this.items.reduce((acc, item) => acc + (item.savedToPhotos ? 0 : 1), 0);
+    if (this.unsavedLabelEl) {
+      this.unsavedLabelEl.textContent = `未保存 ${unsavedCount}件`;
+    }
+    this.unsavedBarEl.hidden = this.selectMode || unsavedCount === 0;
+  }
+
+  _createSavedBadgeEl() {
+    const savedBadge = document.createElement('span');
+    savedBadge.className = 'gallery-saved-badge';
+    savedBadge.title = '写真アプリに保存済み';
+    savedBadge.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+    return savedBadge;
+  }
+
+  async _markSavedAndRefresh(items) {
+    const ids = (items || []).map((i) => i?.id).filter(Boolean);
+    if (!ids.length) return;
+    await markMediaSaved(ids);
+    const idSet = new Set(ids);
+    for (const item of this.items) {
+      if (idSet.has(item.id)) {
+        item.savedToPhotos = true;
+      }
+    }
+    this.gridEl.querySelectorAll('.gallery-cell').forEach((cell) => {
+      if (idSet.has(cell.dataset.id) && !cell.querySelector('.gallery-saved-badge')) {
+        cell.appendChild(this._createSavedBadgeEl());
+      }
+    });
+    this._updateUnsavedBar();
+  }
+
   _renderGrid() {
     this._revokeThumbUrls();
     this.gridEl.innerHTML = '';
@@ -210,6 +323,10 @@ export class GalleryController {
         img.alt = item.filename;
         img.loading = 'lazy';
         cell.appendChild(img);
+      }
+
+      if (item.savedToPhotos) {
+        cell.appendChild(this._createSavedBadgeEl());
       }
 
       if (item.type === 'video') {
@@ -260,6 +377,19 @@ export class GalleryController {
     this._updateSelectUI();
   }
 
+  toggleSelectAll() {
+    if (!this.selectMode || this.items.length === 0) return;
+    const allSelected = this.selectedIds.size >= this.items.length;
+    this.selectedIds.clear();
+    if (!allSelected) {
+      this.items.forEach((item) => this.selectedIds.add(item.id));
+    }
+    this.gridEl.querySelectorAll('.gallery-cell').forEach((cell) => {
+      cell.classList.toggle('is-selected', this.selectedIds.has(cell.dataset.id));
+    });
+    this._updateSelectUI();
+  }
+
   _toggleSelectItem(id, cellEl) {
     if (this.selectedIds.has(id)) {
       this.selectedIds.delete(id);
@@ -273,6 +403,12 @@ export class GalleryController {
 
   _updateSelectUI() {
     this.modalEl.classList.toggle('is-select-mode', this.selectMode);
+    if (this.selectMode) {
+      const allSelected = this.items.length > 0 && this.selectedIds.size >= this.items.length;
+      this.closeBtn.textContent = allSelected ? '選択解除' : 'すべて選択';
+    } else {
+      this.closeBtn.textContent = '閉じる';
+    }
     this.selectBtn.textContent = this.selectMode ? 'キャンセル' : '選択';
     this.gridActionsEl.hidden = !this.selectMode;
     const count = this.selectedIds.size;
@@ -281,68 +417,65 @@ export class GalleryController {
     this.gridDeleteBtn.disabled = count === 0;
     this.gridShareBtn.textContent = count > 0 ? `保存 / 共有 (${count})` : '保存 / 共有';
     this.gridDeleteBtn.textContent = count > 0 ? `削除 (${count})` : '削除';
+    this._updateUnsavedBar();
   }
 
-  openLightbox(index) {
+  async openLightbox(index) {
     if (index < 0 || index >= this.items.length) return;
     this.activeIndex = index;
-    this.isZoomed = false;
+    this._applyLightboxTransform(1);
     this.infoDrawerEl.classList.remove('is-open');
     this.lightboxEl.classList.add('is-open');
     this.lightboxEl.setAttribute('aria-hidden', 'false');
-    this._renderLightboxItem();
+    await this._renderLightboxItem();
   }
 
   closeLightbox() {
+    this._lightboxReqId += 1;
     this.lightboxVideoEl.pause();
     this.lightboxVideoEl.removeAttribute('src');
     this._revokeActiveMediaUrl();
+    this._activeBlob = null;
     this.activeIndex = -1;
-    this.isZoomed = false;
+    this._applyLightboxTransform(1);
     this.infoDrawerEl.classList.remove('is-open');
     this.lightboxEl.classList.remove('is-open');
     this.lightboxEl.setAttribute('aria-hidden', 'true');
   }
 
-  stepLightbox(delta) {
+  async stepLightbox(delta) {
     if (this.items.length === 0) return;
     const next = this.activeIndex + delta;
     if (next < 0 || next >= this.items.length) return;
     this.activeIndex = next;
-    this.isZoomed = false;
-    this._renderLightboxItem();
+    this._applyLightboxTransform(1);
+    await this._renderLightboxItem();
   }
 
-  _renderLightboxItem() {
+  async _renderLightboxItem() {
     const item = this.items[this.activeIndex];
     if (!item) return;
 
+    const reqId = ++this._lightboxReqId;
     this._revokeActiveMediaUrl();
-    const url = URL.createObjectURL(item.blob);
-    this._activeMediaUrl = url;
+    this._activeBlob = null;
+    this.lightboxImgEl.classList.remove('is-pinching');
+    this._applyLightboxTransform(1);
 
     this.lightboxCounterEl.textContent = `${this.activeIndex + 1} / ${this.items.length}`;
     this.lightboxPrevBtn.disabled = this.activeIndex <= 0;
     this.lightboxNextBtn.disabled = this.activeIndex >= this.items.length - 1;
 
-    this.lightboxImgEl.classList.remove('is-zoomed');
-
-    if (item.type === 'video') {
-      this.lightboxImgEl.hidden = true;
-      this.lightboxVideoEl.hidden = false;
-      this.lightboxVideoEl.src = url;
-    } else {
-      this.lightboxVideoEl.pause();
-      this.lightboxVideoEl.hidden = true;
-      this.lightboxVideoEl.removeAttribute('src');
-      this.lightboxImgEl.hidden = false;
-      this.lightboxImgEl.src = url;
-      this.lightboxImgEl.alt = item.filename;
-    }
-
     const filter = getFilterById(item.filterId);
     const mp = item.width && item.height ? ((item.width * item.height) / 1_000_000).toFixed(1) : '—';
-    const formatLabel = item.type === 'video' ? (item.mimeType.includes('mp4') ? 'MP4' : 'WebM') : item.mimeType === 'image/png' ? 'PNG (無劣化)' : 'JPEG';
+    const formatLabel =
+      item.type === 'video'
+        ? item.mimeType.includes('mp4')
+          ? 'MP4'
+          : 'WebM'
+        : item.mimeType === 'image/png'
+          ? 'PNG (無劣化)'
+          : 'JPEG';
     const ispTags = [];
     if (item.enhanced) ispTags.push('スマートHDR');
     if (item.framesUsed && item.framesUsed > 1) ispTags.push(`${item.framesUsed}フレーム合成`);
@@ -359,6 +492,30 @@ export class GalleryController {
       ${item.type === 'video' ? `<div class="info-row"><span>再生時間</span><strong>${formatDuration(item.durationMs)}</strong></div>` : ''}
       <div class="info-row"><span>撮影日時</span><strong>${formatTimestamp(item.createdAt)}</strong></div>
     `;
+
+    const blob = item.blob || (await getMediaBlob(item.id));
+    if (reqId !== this._lightboxReqId || !this.lightboxEl.classList.contains('is-open')) {
+      return;
+    }
+    if (!blob) return;
+
+    this._activeBlob = blob;
+    const url = URL.createObjectURL(blob);
+    this._activeMediaUrl = url;
+
+    if (item.type === 'video') {
+      this.lightboxImgEl.hidden = true;
+      this.lightboxImgEl.removeAttribute('src');
+      this.lightboxVideoEl.hidden = false;
+      this.lightboxVideoEl.src = url;
+    } else {
+      this.lightboxVideoEl.pause();
+      this.lightboxVideoEl.hidden = true;
+      this.lightboxVideoEl.removeAttribute('src');
+      this.lightboxImgEl.hidden = false;
+      this.lightboxImgEl.src = url;
+      this.lightboxImgEl.alt = item.filename;
+    }
   }
 
   toggleInfoDrawer() {
@@ -368,17 +525,23 @@ export class GalleryController {
   async _shareItemsOrFallback(items) {
     const res = await shareMediaItems(items);
     if (res.ok) {
+      await this._markSavedAndRefresh(res.hydrated || items);
       this.onToast?.('共有メニューを開きました（「画像を保存」でカメラロールに保存できます）');
       return;
     }
     if (res.aborted) return;
 
     // Fallback to direct download if Web Share API Level 2 is unavailable (e.g., desktop browsers)
-    items.forEach((item, i) => {
+    const hydrated = res.hydrated || (await hydrateMediaItems(items));
+    const valid = hydrated.filter((t) => t && t.blob);
+    valid.forEach((item, i) => {
       setTimeout(() => downloadMediaItem(item), i * 180);
     });
-    const dummy = items.map((item) => new File([item.blob], item.filename, { type: item.mimeType }));
-    if (!canShareFiles(dummy)) {
+    if (valid.length) {
+      await this._markSavedAndRefresh(valid);
+    }
+    const dummy = valid.map((item) => new File([item.blob], item.filename, { type: item.mimeType }));
+    if (dummy.length && !canShareFiles(dummy)) {
       this.onToast?.('この環境では共有メニュー非対応のため直接ダウンロードしました');
     }
   }
@@ -386,13 +549,26 @@ export class GalleryController {
   async _shareCurrent() {
     const item = this.items[this.activeIndex];
     if (!item) return;
-    await this._shareItemsOrFallback([item]);
+    const target = this._activeBlob ? { ...item, blob: this._activeBlob } : item;
+    await this._shareItemsOrFallback([target]);
   }
 
-  _downloadCurrent() {
+  async _shareUnsaved() {
+    const targets = this.items.filter((i) => !i.savedToPhotos);
+    if (!targets.length) {
+      this.onToast?.('未保存の写真・動画はありません');
+      return;
+    }
+    await this._shareItemsOrFallback(targets);
+  }
+
+  async _downloadCurrent() {
     const item = this.items[this.activeIndex];
     if (!item) return;
-    downloadMediaItem(item);
+    const blob = this._activeBlob || item.blob || (await getMediaBlob(item.id));
+    if (!blob) return;
+    downloadMediaItem({ ...item, blob });
+    await this._markSavedAndRefresh([item]);
     this.onToast?.(`${item.filename} を保存しました`);
   }
 
@@ -411,7 +587,7 @@ export class GalleryController {
       this.closeLightbox();
     } else {
       this.activeIndex = Math.min(this.activeIndex, this.items.length - 1);
-      this._renderLightboxItem();
+      await this._renderLightboxItem();
     }
     this.onToast?.('削除しました');
   }
@@ -422,12 +598,17 @@ export class GalleryController {
     await this._shareItemsOrFallback(targets);
   }
 
-  _downloadSelected() {
+  async _downloadSelected() {
     const targets = this.items.filter((i) => this.selectedIds.has(i.id));
-    targets.forEach((item, i) => {
+    if (!targets.length) return;
+    const hydrated = (await hydrateMediaItems(targets)).filter((t) => t && t.blob);
+    hydrated.forEach((item, i) => {
       setTimeout(() => downloadMediaItem(item), i * 180);
     });
-    this.onToast?.(`${targets.length}件のダウンロードを開始しました`);
+    if (hydrated.length) {
+      await this._markSavedAndRefresh(hydrated);
+    }
+    this.onToast?.(`${hydrated.length}件のダウンロードを開始しました`);
   }
 
   async _deleteSelected() {

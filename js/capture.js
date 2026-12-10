@@ -64,6 +64,139 @@ function canvasToBlob(canvas, mimeType, quality) {
   });
 }
 
+function encodeAsciiBytes(str) {
+  const bytes = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) {
+    bytes[i] = str.charCodeAt(i) & 0x7f;
+  }
+  return bytes;
+}
+
+function formatExifDateTime(timestampMs = Date.now()) {
+  const d = new Date(timestampMs);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}:${pad(d.getMonth() + 1)}:${pad(d.getDate())} ${pad(d.getHours())}:${pad(
+    d.getMinutes()
+  )}:${pad(d.getSeconds())}\0`;
+}
+
+/**
+ * Injects Big-Endian TIFF/EXIF APP1 metadata (Make, Model, Orientation, DateTime, DateTimeOriginal, DateTimeDigitized, ColorSpace)
+ * into a JPEG Blob so photos imported to iPhone Photos preserve exact capture timestamps.
+ */
+export async function injectJpegExif(blob, timestampMs = Date.now()) {
+  if (!blob || blob.type !== 'image/jpeg') return blob;
+  try {
+    const srcBuf = await blob.arrayBuffer();
+    const src = new Uint8Array(srcBuf);
+    if (src.length < 4 || src[0] !== 0xff || src[1] !== 0xd8) {
+      return blob;
+    }
+
+    const makeBytes = encodeAsciiBytes('QuietCam\0');
+    const modelBytes = encodeAsciiBytes('QuietCam Silent PWA\0');
+    const dtBytes = encodeAsciiBytes(formatExifDateTime(timestampMs));
+
+    const ifd0Offset = 8;
+    const ifd0Size = 2 + 5 * 12 + 4; // 66
+    const exifIfdOffset = ifd0Offset + ifd0Size; // 74
+    const exifIfdSize = 2 + 3 * 12 + 4; // 42
+    const dataOffset = exifIfdOffset + exifIfdSize; // 116
+
+    const makeOffset = dataOffset; // 116 (9 bytes -> pad 1 to stay word-aligned)
+    const modelOffset = makeOffset + ((makeBytes.length + 1) & ~1); // 126 (20 bytes)
+    const dtOffset = modelOffset + ((modelBytes.length + 1) & ~1); // 146 (20 bytes)
+    const tiffSize = dtOffset + ((dtBytes.length + 1) & ~1); // 166
+
+    const app1PayloadLen = 2 + 6 + tiffSize; // length field (2) + "Exif\0\0" (6) + TIFF
+    const app1 = new Uint8Array(2 + app1PayloadLen);
+    const view = new DataView(app1.buffer);
+
+    // APP1 marker + length + "Exif\0\0"
+    app1[0] = 0xff;
+    app1[1] = 0xe1;
+    view.setUint16(2, app1PayloadLen, false);
+    app1[4] = 0x45; // 'E'
+    app1[5] = 0x78; // 'x'
+    app1[6] = 0x69; // 'i'
+    app1[7] = 0x66; // 'f'
+    app1[8] = 0x00;
+    app1[9] = 0x00;
+
+    const t = 10; // byte offset where TIFF header begins inside app1
+
+    // TIFF Header ("MM", 0x002A, IFD0 offset = 8)
+    app1[t + 0] = 0x4d;
+    app1[t + 1] = 0x4d;
+    view.setUint16(t + 2, 0x002a, false);
+    view.setUint32(t + 4, ifd0Offset, false);
+
+    const writeTag = (pos, tag, type, count, valueOrOffset, isShort = false) => {
+      view.setUint16(pos, tag, false);
+      view.setUint16(pos + 2, type, false);
+      view.setUint32(pos + 4, count, false);
+      if (isShort) {
+        view.setUint16(pos + 8, valueOrOffset, false);
+        view.setUint16(pos + 10, 0, false);
+      } else {
+        view.setUint32(pos + 8, valueOrOffset, false);
+      }
+    };
+
+    // IFD0 (5 tags in strict ascending order)
+    let p = t + ifd0Offset;
+    view.setUint16(p, 5, false);
+    p += 2;
+    writeTag(p, 0x010f, 2, makeBytes.length, makeOffset);
+    p += 12;
+    writeTag(p, 0x0110, 2, modelBytes.length, modelOffset);
+    p += 12;
+    writeTag(p, 0x0112, 3, 1, 1, true); // Orientation = 1 (Top-left)
+    p += 12;
+    writeTag(p, 0x0132, 2, dtBytes.length, dtOffset);
+    p += 12;
+    writeTag(p, 0x8769, 4, 1, exifIfdOffset);
+    p += 12;
+    view.setUint32(p, 0, false); // No IFD1
+
+    // ExifIFD (3 tags in strict ascending order)
+    p = t + exifIfdOffset;
+    view.setUint16(p, 3, false);
+    p += 2;
+    writeTag(p, 0x9003, 2, dtBytes.length, dtOffset); // DateTimeOriginal
+    p += 12;
+    writeTag(p, 0x9004, 2, dtBytes.length, dtOffset); // DateTimeDigitized
+    p += 12;
+    writeTag(p, 0xa001, 3, 1, 1, true); // ColorSpace = 1 (sRGB)
+    p += 12;
+    view.setUint32(p, 0, false);
+
+    // Value data section
+    app1.set(makeBytes, t + makeOffset);
+    app1.set(modelBytes, t + modelOffset);
+    app1.set(dtBytes, t + dtOffset);
+
+    // Splice APP1 right after APP0 (if present), else right after SOI (byte 2)
+    let insertAt = 2;
+    if (src.length >= 6 && src[2] === 0xff && src[3] === 0xe0) {
+      const app0Len = (src[4] << 8) | src[5];
+      if (4 + app0Len <= src.length) {
+        insertAt = 4 + app0Len;
+      }
+    }
+
+    const out = new Uint8Array(src.length + app1.length);
+    out.set(src.subarray(0, insertAt), 0);
+    out.set(app1, insertAt);
+    out.set(src.subarray(insertAt), insertAt + app1.length);
+    return new Blob([out], { type: 'image/jpeg' });
+  } catch {
+    return blob;
+  }
+}
+
+let reusableThumbCanvas = null;
+
 export async function createThumbnailBlob(sourceCanvas, maxEdge = 280) {
   const sw = sourceCanvas.width;
   const sh = sourceCanvas.height;
@@ -71,24 +204,27 @@ export async function createThumbnailBlob(sourceCanvas, maxEdge = 280) {
   const tw = Math.max(1, Math.round(sw * scale));
   const th = Math.max(1, Math.round(sh * scale));
 
-  const thumb = document.createElement('canvas');
+  if (!reusableThumbCanvas) {
+    reusableThumbCanvas = document.createElement('canvas');
+  }
+  const thumb = reusableThumbCanvas;
   thumb.width = tw;
   thumb.height = th;
   const ctx = thumb.getContext('2d');
+  ctx.clearRect(0, 0, tw, th);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(sourceCanvas, 0, 0, sw, sh, 0, 0, tw, th);
   const blob = await canvasToBlob(thumb, 'image/jpeg', 0.84);
-  thumb.width = 0;
-  thumb.height = 0;
   return blob;
 }
 
 /**
- * 100% Silent still capture: draws directly from live high-res <video> stream onto <canvas>.
+ * Step A of 100% Silent still capture: immediately snapshots live <video> onto an owned canvas
+ * and generates a tiny thumbnail blob so the next shutter press isn't blocked on JPEG encoding or IndexedDB writes.
  * NEVER uses ImageCapture.takePhoto() so Japanese/Korean carrier OS shutter sound is never triggered.
  */
-export async function captureSilentPhoto({
+export async function grabSilentPhotoFrame({
   videoEl,
   targetAspect,
   digitalZoom = 1.0,
@@ -123,34 +259,33 @@ export async function captureSilentPhoto({
   const useMultiFrame = Boolean(multiFrame && !isBurst && !isDemoMode);
   const pureIdentity = isIdentityUniforms(uniforms);
 
-  let outputCanvas = null;
-  let directCanvas = null;
+  const snapshotCanvas = document.createElement('canvas');
+  snapshotCanvas.width = sw;
+  snapshotCanvas.height = sh;
+  const snapCtx = snapshotCanvas.getContext('2d', { willReadFrequently: !pureIdentity && !ispRenderer });
+
   let srcCanvas = null;
-  let fallbackCanvas = null;
   let framesUsed = 1;
+  let rendered = false;
 
   try {
     if (!useMultiFrame && pureIdentity) {
       // Fastest native pass-through path: zero WebGL upload, zero pixel processing, exact hardware colors
-      directCanvas = document.createElement('canvas');
-      directCanvas.width = sw;
-      directCanvas.height = sh;
-      const ctx = directCanvas.getContext('2d');
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      snapCtx.imageSmoothingEnabled = true;
+      snapCtx.imageSmoothingQuality = 'high';
       if (mirror) {
-        ctx.translate(sw, 0);
-        ctx.scale(-1, 1);
+        snapCtx.translate(sw, 0);
+        snapCtx.scale(-1, 1);
       }
-      ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
-      outputCanvas = directCanvas;
+      snapCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+      rendered = true;
     } else if (
       !useMultiFrame &&
       ispRenderer &&
       ispRenderer.canRenderDimensions(vw, vh) &&
       ispRenderer.canRenderDimensions(sw, sh)
     ) {
-      // Fast single-frame GPU path: render directly from <video> without intermediate 2D copy
+      // Fast single-frame GPU path: render directly from <video> and copy out so ispRenderer stays free
       const ok = ispRenderer.render({
         source: videoEl,
         srcWidth: vw,
@@ -163,11 +298,12 @@ export async function captureSilentPhoto({
         skipSharpen: false,
       });
       if (ok) {
-        outputCanvas = ispRenderer.canvas;
+        snapCtx.drawImage(ispRenderer.canvas, 0, 0, sw, sh);
+        rendered = true;
       }
     }
 
-    if (!outputCanvas) {
+    if (!rendered) {
       if (useMultiFrame) {
         const denoised = await captureDenoisedSource({
           videoEl,
@@ -190,65 +326,97 @@ export async function captureSilentPhoto({
             skipSharpen: false,
           });
           if (ok) {
-            outputCanvas = ispRenderer.canvas;
+            snapCtx.drawImage(ispRenderer.canvas, 0, 0, sw, sh);
+            rendered = true;
           }
         }
       }
 
-      if (!outputCanvas) {
-        fallbackCanvas = document.createElement('canvas');
-        fallbackCanvas.width = sw;
-        fallbackCanvas.height = sh;
-        const ctx = fallbackCanvas.getContext('2d', { willReadFrequently: !pureIdentity });
+      if (!rendered) {
         const source = srcCanvas || videoEl;
         const srcRect = srcCanvas ? { sx: 0, sy: 0, sw, sh } : cropRect;
-        applyCpuIspToCanvas(ctx, source, srcRect, sw, sh, mirror, uniforms);
-        outputCanvas = fallbackCanvas;
+        applyCpuIspToCanvas(snapCtx, source, srcRect, sw, sh, mirror, uniforms);
       }
     }
 
-    let blob;
-    try {
-      blob = await canvasToBlob(outputCanvas, preset.mime, preset.quality);
-    } catch {
-      blob = await canvasToBlob(outputCanvas, 'image/jpeg', 0.95);
-    }
-
-    const thumbBlob = await createThumbnailBlob(outputCanvas, 280);
-    const actualExt = blob.type === 'image/png' ? 'png' : 'jpg';
+    const thumbBlob = await createThumbnailBlob(snapshotCanvas, 280);
     const createdAt = Date.now();
 
     return {
-      id: `photo_${createdAt}_${Math.random().toString(36).slice(2, 8)}`,
-      type: 'photo',
-      mimeType: blob.type || preset.mime,
-      filename: makeTimestampFilename(actualExt),
-      width: sw,
-      height: sh,
-      size: blob.size,
-      createdAt,
-      filterId,
-      aspectRatio: aspectLabel,
-      colorSpace: 'srgb',
-      enhanced: Boolean(smartEnhance),
-      framesUsed,
-      blob,
+      snapshotCanvas,
       thumbBlob,
+      meta: {
+        id: `photo_${createdAt}_${Math.random().toString(36).slice(2, 8)}`,
+        width: sw,
+        height: sh,
+        createdAt,
+        preset,
+        filterId,
+        aspectLabel,
+        smartEnhance: Boolean(smartEnhance),
+        framesUsed,
+      },
     };
+  } catch (err) {
+    snapshotCanvas.width = 0;
+    snapshotCanvas.height = 0;
+    throw err;
   } finally {
-    if (directCanvas) {
-      directCanvas.width = 0;
-      directCanvas.height = 0;
-    }
     if (srcCanvas) {
       srcCanvas.width = 0;
       srcCanvas.height = 0;
     }
-    if (fallbackCanvas) {
-      fallbackCanvas.width = 0;
-      fallbackCanvas.height = 0;
+  }
+}
+
+/**
+ * Step B of 100% Silent still capture: encodes snapshotCanvas to JPEG/PNG Blob (with EXIF DateTimeOriginal),
+ * builds the media record, and releases snapshotCanvas memory.
+ */
+export async function encodeSilentPhotoFrame(captured) {
+  const { snapshotCanvas, thumbBlob, meta } = captured;
+  try {
+    let blob;
+    try {
+      blob = await canvasToBlob(snapshotCanvas, meta.preset.mime, meta.preset.quality);
+    } catch {
+      blob = await canvasToBlob(snapshotCanvas, 'image/jpeg', 0.95);
+    }
+
+    if (blob.type === 'image/jpeg') {
+      blob = await injectJpegExif(blob, meta.createdAt);
+    }
+
+    const actualExt = blob.type === 'image/png' ? 'png' : 'jpg';
+    return {
+      id: meta.id,
+      type: 'photo',
+      mimeType: blob.type || meta.preset.mime,
+      filename: makeTimestampFilename(actualExt),
+      width: meta.width,
+      height: meta.height,
+      size: blob.size,
+      createdAt: meta.createdAt,
+      filterId: meta.filterId,
+      aspectRatio: meta.aspectLabel,
+      colorSpace: 'srgb',
+      enhanced: meta.smartEnhance,
+      framesUsed: meta.framesUsed,
+      savedToPhotos: false,
+      blob,
+      thumbBlob,
+    };
+  } finally {
+    if (snapshotCanvas) {
+      snapshotCanvas.width = 0;
+      snapshotCanvas.height = 0;
     }
   }
+}
+
+export async function captureSilentPhoto(opts) {
+  const captured = await grabSilentPhotoFrame(opts);
+  return encodeSilentPhotoFrame(captured);
 }
 
 export function pickBestVideoMimeType() {
@@ -536,6 +704,7 @@ export class VideoRecorderController {
       aspectRatio: this._meta?.aspectLabel || '16:9',
       colorSpace: 'srgb',
       enhanced: Boolean(this._meta?.enhanced),
+      savedToPhotos: false,
       blob,
       thumbBlob: this._thumbBlob,
     };

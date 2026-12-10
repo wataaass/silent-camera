@@ -9,7 +9,7 @@ import {
 import {
   initDB,
   saveMediaItem,
-  listMediaItems,
+  getStorageSummary,
   clearAllMedia,
   downloadMediaItem,
   formatBytes,
@@ -17,7 +17,8 @@ import {
 } from './storage.js';
 import { CameraController } from './camera.js';
 import {
-  captureSilentPhoto,
+  grabSilentPhotoFrame,
+  encodeSilentPhotoFrame,
   computeCropRect,
   VideoRecorderController,
   IMAGE_FORMAT_PRESETS,
@@ -223,6 +224,13 @@ class QuietCamApp {
     this._vfCssHeight = 480;
     this._previewResizeObserver = null;
 
+    this._saveQueue = Promise.resolve();
+    this._pendingSaveCount = 0;
+    this._pausedByBackground = false;
+    this._isResumingCamera = false;
+    this._wakeLock = null;
+    this._optimisticMediaCount = 0;
+
     this._cacheElements();
     this.camera = new CameraController(this.els.video);
     this.recorder = new VideoRecorderController();
@@ -372,6 +380,25 @@ class QuietCamApp {
     this._syncSettingsUI();
     this._bindEvents();
     this._setupPwaInstallPrompt();
+
+    this.camera.setOnTrackEnded(() => {
+      this._stopPreviewLoop();
+      this._releaseWakeLock();
+      this._pausedByBackground = true;
+      if (!document.hidden) {
+        setTimeout(() => {
+          if (
+            !document.hidden &&
+            this._pausedByBackground &&
+            !this.camera.isStreamHealthy() &&
+            !this._isResumingCamera &&
+            !this.els.permOverlay.classList.contains('is-open')
+          ) {
+            this._resumeCameraFromBackground();
+          }
+        }, 400);
+      }
+    });
 
     // Restore grid / level states
     this.level.setGridEnabled(this.prefs.gridEnabled);
@@ -583,8 +610,77 @@ class QuietCamApp {
     this._applyZeroCopyVideoStyles();
   }
 
+  async _requestWakeLock() {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || document.hidden) return;
+    if (this._wakeLock) return;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      this._wakeLock = lock;
+      lock.addEventListener('release', () => {
+        if (this._wakeLock === lock) this._wakeLock = null;
+      });
+    } catch {
+      // Wake Lock unavailable or blocked by power-saving mode
+    }
+  }
+
+  async _releaseWakeLock() {
+    if (!this._wakeLock) return;
+    const lock = this._wakeLock;
+    this._wakeLock = null;
+    try {
+      await lock.release();
+    } catch {
+      // ignore
+    }
+  }
+
+  _handleVisibilityChange() {
+    if (document.hidden) {
+      this.isBurstRunning = false;
+      this._cancelCountdown();
+      if (this.recorder.isRecording()) {
+        this._toggleVideoRecording();
+      }
+      this._stopPreviewLoop();
+      this._releaseWakeLock();
+      if (!this.camera.isDemoMode && this.camera.getStream()) {
+        this.camera.stopCamera();
+        this._pausedByBackground = true;
+      }
+      return;
+    }
+    this._handleForegroundResume();
+  }
+
+  _handleForegroundResume() {
+    this._requestWakeLock();
+    if (
+      (this._pausedByBackground || !this.camera.isStreamHealthy()) &&
+      !this.els.permOverlay.classList.contains('is-open') &&
+      !this._isResumingCamera
+    ) {
+      this._resumeCameraFromBackground();
+      return;
+    }
+    this._applyPreviewVisuals();
+    this.els.video.play?.().catch(() => {});
+  }
+
+  async _resumeCameraFromBackground() {
+    if (this._isResumingCamera) return;
+    this._isResumingCamera = true;
+    try {
+      this._pausedByBackground = false;
+      await this.launchCamera({ demo: this.camera.isDemoMode });
+    } finally {
+      this._isResumingCamera = false;
+    }
+  }
+
   async launchCamera({ demo = false } = {}) {
     this.els.permOverlay.classList.remove('is-open');
+    this._pausedByBackground = false;
     this._stopPreviewLoop();
     try {
       const info = await this.camera.startCamera({
@@ -598,6 +694,7 @@ class QuietCamApp {
       this._updateFlashUI();
       this._rebuildZoomPills();
       this._applyPreviewVisuals();
+      this._requestWakeLock();
       if (this.trayOpen) {
         this._updateFilterPreviews();
       }
@@ -869,8 +966,9 @@ class QuietCamApp {
     this.els.flipBtn.addEventListener('click', () => this._flipCamera());
 
     // Gallery button
-    this.els.galleryThumbBtn.addEventListener('click', () => {
-      this.gallery.open();
+    this.els.galleryThumbBtn.addEventListener('click', async () => {
+      await this._saveQueue;
+      await this.gallery.open();
     });
 
     // Settings modal
@@ -944,7 +1042,9 @@ class QuietCamApp {
     });
 
     this.els.clearAllBtn.addEventListener('click', async () => {
+      await this._saveQueue;
       await clearAllMedia();
+      this._optimisticMediaCount = 0;
       await this.gallery.refresh();
       await this._refreshSettingsStorage();
       this.showToast('アプリ内ライブラリをすべて削除しました');
@@ -957,8 +1057,12 @@ class QuietCamApp {
     });
 
     document.addEventListener('visibilitychange', () => {
+      this._handleVisibilityChange();
+    });
+
+    window.addEventListener('pageshow', () => {
       if (!document.hidden) {
-        this._applyPreviewVisuals();
+        this._handleForegroundResume();
       }
     });
 
@@ -1458,6 +1562,10 @@ class QuietCamApp {
     if (this.isCapturing) return;
     this.isCapturing = true;
     try {
+      if (this._pendingSaveCount >= 3) {
+        await this._saveQueue;
+      }
+
       const useScreenFlash =
         this.flashMode === 'screen' ||
         (this.flashMode === 'torch' && !this.camera.torchSupported);
@@ -1482,7 +1590,7 @@ class QuietCamApp {
           })
         : null;
 
-      const record = await captureSilentPhoto({
+      const captured = await grabSilentPhotoFrame({
         videoEl: this.els.video,
         targetAspect,
         digitalZoom: this.camera.getDigitalZoom(),
@@ -1504,11 +1612,27 @@ class QuietCamApp {
         this.els.screenFlash.classList.remove('is-active');
       }
 
-      await saveMediaItem(record);
-      if (this.prefs.autoDownload) {
-        downloadMediaItem(record);
-      }
-      await this.gallery.notifyItemAdded(record);
+      // Update bottom-left thumbnail immediately for zero-lag shutter feedback
+      const nextCount = this._optimisticMediaCount + 1;
+      this._updateGalleryThumbQuick({ thumbBlob: captured.thumbBlob, type: 'photo' }, nextCount);
+
+      // Encode JPEG/EXIF and persist in background queue
+      this._pendingSaveCount += 1;
+      this._saveQueue = this._saveQueue
+        .then(async () => {
+          const record = await encodeSilentPhotoFrame(captured);
+          await saveMediaItem(record);
+          if (this.prefs.autoDownload) {
+            downloadMediaItem(record);
+          }
+          await this.gallery.notifyItemAdded(record);
+        })
+        .catch((err) => {
+          this.showToast(err?.message || '写真の保存に失敗しました');
+        })
+        .finally(() => {
+          this._pendingSaveCount = Math.max(0, this._pendingSaveCount - 1);
+        });
     } catch (err) {
       this.els.screenFlash.classList.remove('is-active');
       this.showToast(err?.message || '撮影に失敗しました');
@@ -1866,7 +1990,10 @@ class QuietCamApp {
       this._lastThumbUrl = null;
     }
 
-    if (!record || count <= 0) {
+    const total = Math.max(0, Number(count) || 0);
+    this._optimisticMediaCount = total;
+
+    if (!record || total <= 0) {
       this.els.galleryThumbImg.hidden = true;
       this.els.galleryThumbImg.removeAttribute('src');
       this.els.galleryCountBadge.hidden = true;
@@ -1879,7 +2006,7 @@ class QuietCamApp {
       this.els.galleryThumbImg.src = this._lastThumbUrl;
       this.els.galleryThumbImg.hidden = false;
     }
-    this.els.galleryCountBadge.textContent = count > 99 ? '99+' : String(count);
+    this.els.galleryCountBadge.textContent = total > 99 ? '99+' : String(total);
     this.els.galleryCountBadge.hidden = false;
   }
 
@@ -1919,10 +2046,11 @@ class QuietCamApp {
   }
 
   async _refreshSettingsStorage() {
-    const items = await listMediaItems();
-    const total = items.reduce((s, x) => s + (x.size || 0), 0);
-    this.els.storageInfo.textContent = `${items.length}件（${formatBytes(total)}）`;
-    this.els.clearAllBtn.disabled = items.length === 0;
+    await this._saveQueue;
+    const { count, totalBytes } = await getStorageSummary();
+    this._optimisticMediaCount = count;
+    this.els.storageInfo.textContent = `${count}件（${formatBytes(totalBytes)}）`;
+    this.els.clearAllBtn.disabled = count === 0;
   }
 
   showToast(message) {

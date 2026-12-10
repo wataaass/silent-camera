@@ -33,6 +33,23 @@ export class CameraController {
     this.isDemoMode = false;
     this._demoRaf = null;
     this._demoCanvas = null;
+    this._afReturnTimer = null;
+    this._onTrackEnded = null;
+  }
+
+  setOnTrackEnded(cb) {
+    this._onTrackEnded = typeof cb === 'function' ? cb : null;
+  }
+
+  isStreamHealthy() {
+    if (this.isDemoMode) return true;
+    return Boolean(
+      this.stream &&
+        this.stream.active &&
+        this.track &&
+        this.track.readyState === 'live' &&
+        !this.track.muted
+    );
   }
 
   getStream() {
@@ -73,6 +90,10 @@ export class CameraController {
   }
 
   stopCamera() {
+    if (this._afReturnTimer) {
+      clearTimeout(this._afReturnTimer);
+      this._afReturnTimer = null;
+    }
     if (this._demoRaf) {
       cancelAnimationFrame(this._demoRaf);
       this._demoRaf = null;
@@ -178,6 +199,19 @@ export class CameraController {
 
     this.stream = stream;
     this.track = stream.getVideoTracks()[0] || null;
+
+    if (this.track) {
+      const boundTrack = this.track;
+      boundTrack.addEventListener(
+        'ended',
+        () => {
+          if (this.track === boundTrack && !this.isDemoMode) {
+            this._onTrackEnded?.();
+          }
+        },
+        { once: true }
+      );
+    }
 
     this.videoEl.muted = true;
     this.videoEl.playsInline = true;
@@ -403,10 +437,16 @@ export class CameraController {
 
   async setFocusPoint(normX, normY, { mirror = false } = {}) {
     if (!this.track || this.isDemoMode) return false;
+    if (this._afReturnTimer) {
+      clearTimeout(this._afReturnTimer);
+      this._afReturnTimer = null;
+    }
+
     const rawX = mirror ? 1.0 - normX : normX;
     const x = Math.max(0.05, Math.min(0.95, rawX));
     const y = Math.max(0.05, Math.min(0.95, normY));
     const advanced = [];
+    let usedSingleShot = false;
 
     if (this.capabilities.pointsOfInterest) {
       advanced.push({ pointsOfInterest: [{ x, y }] });
@@ -414,6 +454,7 @@ export class CameraController {
     if (Array.isArray(this.capabilities.focusMode)) {
       if (this.capabilities.focusMode.includes('single-shot')) {
         advanced.push({ focusMode: 'single-shot' });
+        usedSingleShot = true;
       } else if (this.capabilities.focusMode.includes('continuous')) {
         advanced.push({ focusMode: 'continuous' });
       }
@@ -421,6 +462,23 @@ export class CameraController {
     if (!advanced.length) return false;
     try {
       await this.track.applyConstraints({ advanced });
+      if (
+        usedSingleShot &&
+        !this.aeAfLocked &&
+        Array.isArray(this.capabilities.focusMode) &&
+        this.capabilities.focusMode.includes('continuous')
+      ) {
+        this._afReturnTimer = setTimeout(async () => {
+          this._afReturnTimer = null;
+          if (!this.aeAfLocked && this.track?.readyState === 'live') {
+            try {
+              await this.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+            } catch {
+              // ignore
+            }
+          }
+        }, 3200);
+      }
       return true;
     } catch {
       return false;
@@ -453,6 +511,10 @@ export class CameraController {
   }
 
   async setAeAfLock(locked) {
+    if (this._afReturnTimer) {
+      clearTimeout(this._afReturnTimer);
+      this._afReturnTimer = null;
+    }
     this.aeAfLocked = Boolean(locked);
     if (!this.track || this.isDemoMode) return this.aeAfLocked;
 
