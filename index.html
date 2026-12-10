@@ -43,7 +43,7 @@
       </button>
 
       <div class="top-bar-right">
-        <button id="quality-badge-btn" class="quality-badge-btn" type="button" aria-label="画質・形式切替">4K</button>
+        <button id="quality-badge-btn" class="quality-badge-btn" type="button" aria-label="画質・形式切替">HQ</button>
         <button id="settings-btn" class="icon-circle-btn" type="button" aria-label="設定を開く">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
@@ -147,7 +147,7 @@
     <!-- Expandable iOS Chevron Control Tray -->
     <section id="chevron-tray" class="chevron-tray" aria-label="撮影詳細設定">
       <div class="tray-quick-row">
-        <button id="tray-pro-isp-btn" class="tray-chip-btn is-active" type="button">
+        <button id="tray-pro-isp-btn" class="tray-chip-btn" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>
           <span class="tray-chip-value">スマート補正</span>
         </button>
@@ -254,9 +254,10 @@
               <div class="settings-row">
                 <label for="setting-resolution">解像度</label>
                 <select id="setting-resolution" class="ios-select">
-                  <option value="max">最高画質 (4K / センサー最大)</option>
-                  <option value="hd">高画質 (FHD 1080p)</option>
-                  <option value="std">標準 (HD 960p)</option>
+                  <option value="max">高画質・滑らか (30fps優先)</option>
+                  <option value="hd">標準高画質 (FHD 1440p)</option>
+                  <option value="ultra">最高解像度 (4K / 速度低下あり)</option>
+                  <option value="std">軽量・省電力 (HD 960p)</option>
                 </select>
               </div>
               <div class="settings-row">
@@ -278,16 +279,12 @@
             <h3 class="settings-group-title">画質・色彩エンジン</h3>
             <div class="settings-card">
               <div class="settings-row">
-                <label for="setting-smart-enhance">スマートHDR / 自動色補正</label>
-                <input id="setting-smart-enhance" class="ios-switch" type="checkbox" checked />
+                <label for="setting-smart-enhance">スマートHDR補正</label>
+                <input id="setting-smart-enhance" class="ios-switch" type="checkbox" />
               </div>
               <div class="settings-row">
-                <label for="setting-multi-frame">マルチフレームノイズ低減</label>
-                <input id="setting-multi-frame" class="ios-switch" type="checkbox" checked />
-              </div>
-              <div class="settings-row">
-                <label for="setting-wide-color">広色域 Display-P3</label>
-                <input id="setting-wide-color" class="ios-switch" type="checkbox" checked />
+                <label for="setting-multi-frame">マルチフレーム低減（暗所向け）</label>
+                <input id="setting-multi-frame" class="ios-switch" type="checkbox" />
               </div>
               <div class="settings-row">
                 <span>画質エンジン</span>

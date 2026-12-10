@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quietcam-shell-v3';
+const CACHE_NAME = 'quietcam-shell-v4';
 
 const PRECACHE_URLS = [
   './',
@@ -46,13 +46,41 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Avoid serving stale cached query variants differently from app shell when navigating offline
+  const isMutableAsset =
+    request.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.webmanifest');
+
   const cacheKey = request.mode === 'navigate' ? './index.html' : request;
 
   event.respondWith(
     caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(cacheKey, { ignoreSearch: request.mode === 'navigate' });
+      if (isMutableAsset) {
+        try {
+          const fresh = await fetch(request);
+          if (fresh && fresh.ok && fresh.type === 'basic') {
+            cache.put(cacheKey, fresh.clone());
+          }
+          return fresh;
+        } catch {
+          const cached = await cache.match(cacheKey, { ignoreSearch: request.mode === 'navigate' });
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            const fallback = await cache.match('./index.html');
+            if (fallback) return fallback;
+          }
+          return new Response('Offline', {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+          });
+        }
+      }
 
+      const cached = await cache.match(cacheKey);
       const networkPromise = fetch(request)
         .then((response) => {
           if (response && response.ok && response.type === 'basic') {
@@ -69,11 +97,6 @@ self.addEventListener('fetch', (event) => {
 
       const fresh = await networkPromise;
       if (fresh) return fresh;
-
-      if (request.mode === 'navigate') {
-        const fallback = await cache.match('./index.html');
-        if (fallback) return fallback;
-      }
 
       return new Response('Offline', {
         status: 503,

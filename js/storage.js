@@ -46,6 +46,16 @@ export async function listMediaItems() {
   });
 }
 
+export async function countMediaItems() {
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).count();
+    req.onsuccess = () => resolve(req.result || 0);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function getMediaItem(id) {
   const db = await initDB();
   return new Promise((resolve, reject) => {

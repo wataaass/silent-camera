@@ -1,6 +1,7 @@
 const RESOLUTION_PRESETS = {
-  max: { width: 4032, height: 3024, frameRate: 30, label: '4K' },
-  hd: { width: 1920, height: 1080, frameRate: 30, label: 'HD' },
+  max: { width: 2560, height: 1920, frameRate: 30, label: 'HQ' },
+  hd: { width: 1920, height: 1440, frameRate: 30, label: 'HD' },
+  ultra: { width: 4032, height: 3024, frameRate: 30, label: '4K' },
   std: { width: 1280, height: 960, frameRate: 30, label: 'SD' },
 };
 
@@ -128,7 +129,7 @@ export class CameraController {
     const videoConstraints = {
       width: { ideal: preset.width },
       height: { ideal: preset.height },
-      frameRate: { ideal: preset.frameRate },
+      frameRate: { ideal: preset.frameRate, min: 24 },
       resizeMode: 'none',
     };
 
@@ -145,7 +146,7 @@ export class CameraController {
         audio: false,
       });
     } catch (firstErr) {
-      // Graceful fallback without deviceId or resizeMode if browser rejects constraints
+      // Graceful fallback without deviceId, resizeMode, or min frameRate if browser rejects constraints
       try {
         const fallbackVideo = {
           width: { ideal: preset.width },
@@ -177,15 +178,6 @@ export class CameraController {
 
     this.stream = stream;
     this.track = stream.getVideoTracks()[0] || null;
-    if (this.track) {
-      try {
-        if ('contentHint' in this.track) {
-          this.track.contentHint = 'detail';
-        }
-      } catch {
-        // ignore unsupported contentHint
-      }
-    }
 
     this.videoEl.muted = true;
     this.videoEl.playsInline = true;
@@ -261,9 +253,9 @@ export class CameraController {
     const supportsNoResize =
       Array.isArray(this.capabilities.resizeMode) && this.capabilities.resizeMode.includes('none');
 
-    // Push sensor to full native resolution in 'max' mode without downscaling
+    // Push sensor to absolute maximum resolution only when user explicitly chooses 'ultra' (4K)
     if (
-      this.resolutionPreset === 'max' &&
+      this.resolutionPreset === 'ultra' &&
       this.capabilities.width?.max &&
       this.capabilities.height?.max
     ) {
@@ -288,7 +280,6 @@ export class CameraController {
           await this._waitForResizeSettle(curW, curH);
           this.settings = this.track.getSettings?.() || this.settings;
         } catch {
-          // Retry with raw capability orientation if swapped dimensions were rejected
           if (targetW !== capMaxW || targetH !== capMaxH) {
             try {
               await this.track.applyConstraints({
@@ -305,29 +296,39 @@ export class CameraController {
       }
     }
 
-    // Apply continuous AF / AE / AWB and avoid synthetic stream cropping
-    const singleConstraints = [];
-    if (supportsNoResize && this.settings.resizeMode !== 'none') {
-      singleConstraints.push({ resizeMode: 'none' });
-    }
+    // Batch continuous AF / AE / AWB into a single applyConstraints call
+    const combinedAdvanced = {};
     if (Array.isArray(this.capabilities.focusMode) && this.capabilities.focusMode.includes('continuous')) {
-      singleConstraints.push({ advanced: [{ focusMode: 'continuous' }] });
+      combinedAdvanced.focusMode = 'continuous';
     }
     if (Array.isArray(this.capabilities.exposureMode) && this.capabilities.exposureMode.includes('continuous')) {
-      singleConstraints.push({ advanced: [{ exposureMode: 'continuous' }] });
+      combinedAdvanced.exposureMode = 'continuous';
     }
     if (
       Array.isArray(this.capabilities.whiteBalanceMode) &&
       this.capabilities.whiteBalanceMode.includes('continuous')
     ) {
-      singleConstraints.push({ advanced: [{ whiteBalanceMode: 'continuous' }] });
+      combinedAdvanced.whiteBalanceMode = 'continuous';
     }
 
-    for (const c of singleConstraints) {
+    const batchConstraints = {};
+    if (supportsNoResize && this.settings.resizeMode !== 'none') {
+      batchConstraints.resizeMode = 'none';
+    }
+    if (Object.keys(combinedAdvanced).length > 0) {
+      batchConstraints.advanced = [combinedAdvanced];
+    }
+    if (Object.keys(batchConstraints).length > 0) {
       try {
-        await this.track.applyConstraints(c);
+        await this.track.applyConstraints(batchConstraints);
       } catch {
-        // Ignore individual unsupported ISP hints
+        if (batchConstraints.advanced) {
+          try {
+            await this.track.applyConstraints({ advanced: [combinedAdvanced] });
+          } catch {
+            // Ignore unsupported ISP hints
+          }
+        }
       }
     }
 

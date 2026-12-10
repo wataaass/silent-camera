@@ -2,7 +2,7 @@ export const DEFAULT_COLOR_TUNING = {
   temperature: 0, // -100 .. +100
   vibrance: 0,    // -50 .. +50
   tone: 0,        // -50 .. +50
-  sharpness: 35,  // 0 .. 100
+  sharpness: 15,  // 0 .. 100
 };
 
 export function clamp(v, min, max) {
@@ -34,11 +34,12 @@ const IDENTITY_SCENE_STATS = {
   awbGain: [1, 1, 1],
 };
 
-const NEUTRAL_BASELINE_STATS = {
-  autoBlack: 0,
-  autoShadow: 0,
-  autoHighlight: 0.08,
-  autoContrast: 0.04,
+// Lightweight fixed Smart HDR baseline for live WebGL preview (avoids per-frame GPU->CPU readback)
+const LIVE_SMART_BASELINE_STATS = {
+  autoBlack: 0.01,
+  autoShadow: 0.08,
+  autoHighlight: 0.12,
+  autoContrast: 0.05,
   awbGain: [1, 1, 1],
 };
 
@@ -56,10 +57,8 @@ export class SceneAnalyzer {
   constructor() {
     this._canvas = null;
     this._ctx = null;
-    this._lastAnalyzeTime = 0;
+    this._lastStats = cloneStats(LIVE_SMART_BASELINE_STATS);
     this._hasAnalyzed = false;
-    this._stats = cloneStats(NEUTRAL_BASELINE_STATS);
-    this._target = cloneStats(NEUTRAL_BASELINE_STATS);
   }
 
   _ensureContext() {
@@ -75,11 +74,11 @@ export class SceneAnalyzer {
 
   analyzeRaw(sourceEl) {
     const ctx = this._ensureContext();
-    if (!ctx || !sourceEl) return cloneStats(NEUTRAL_BASELINE_STATS);
+    if (!ctx || !sourceEl) return cloneStats(LIVE_SMART_BASELINE_STATS);
 
     const sw = sourceEl.videoWidth || sourceEl.width || 0;
     const sh = sourceEl.videoHeight || sourceEl.height || 0;
-    if (sw <= 0 || sh <= 0) return cloneStats(NEUTRAL_BASELINE_STATS);
+    if (sw <= 0 || sh <= 0) return cloneStats(LIVE_SMART_BASELINE_STATS);
 
     try {
       ctx.drawImage(sourceEl, 0, 0, sw, sh, 0, 0, 64, 64);
@@ -89,10 +88,6 @@ export class SceneAnalyzer {
 
       let darkCount = 0;
       let brightCount = 0;
-      let neutralCount = 0;
-      let sumR = 0;
-      let sumG = 0;
-      let sumB = 0;
 
       for (let i = 0; i < data.length; i += 4) {
         const r = data[i];
@@ -103,17 +98,6 @@ export class SceneAnalyzer {
 
         if (y < 50) darkCount += 1;
         else if (y > 230) brightCount += 1;
-
-        if (y >= 35 && y <= 235) {
-          const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-          const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-          if (maxC - minC < 75) {
-            neutralCount += 1;
-            sumR += r;
-            sumG += g;
-            sumB += b;
-          }
-        }
       }
 
       const target02 = total * 0.02;
@@ -147,75 +131,31 @@ export class SceneAnalyzer {
       const range = p98 - p02;
 
       const autoBlack =
-        p02 > 0.04 && range < 0.85 ? clamp((p02 - 0.025) * 0.55, 0, 0.075) : 0;
+        p02 > 0.045 && range < 0.85 ? clamp((p02 - 0.03) * 0.4, 0, 0.04) : 0;
 
-      let autoShadow = 0.03;
-      if (darkFrac > 0.2 && p50 < 0.5) {
-        autoShadow += clamp((0.5 - p50) * 0.55 + (darkFrac - 0.2) * 0.22, 0, 0.26);
+      let autoShadow = 0.02;
+      if (darkFrac > 0.22 && p50 < 0.48) {
+        autoShadow += clamp((0.48 - p50) * 0.4 + (darkFrac - 0.22) * 0.16, 0, 0.14);
       }
-      if (darkFrac > 0.14 && brightFrac > 0.04) {
-        autoShadow = Math.max(autoShadow, 0.12);
+      if (darkFrac > 0.16 && brightFrac > 0.05) {
+        autoShadow = Math.max(autoShadow, 0.09);
       }
-      autoShadow = clamp(autoShadow, 0, 0.3);
+      autoShadow = clamp(autoShadow, 0, 0.18);
 
       const autoHighlight = clamp(
-        0.08 + Math.max(0, p98 - 0.84) * 1.3 + brightFrac * 0.75,
-        0.08,
-        0.38
+        0.04 + Math.max(0, p98 - 0.86) * 0.9 + brightFrac * 0.45,
+        0.04,
+        0.22
       );
 
       const autoContrast =
-        range < 0.72 ? clamp(0.06 + (0.72 - range) * 0.28, 0.06, 0.16) : 0.05;
+        range < 0.72 ? clamp(0.03 + (0.72 - range) * 0.18, 0.03, 0.08) : 0.03;
 
-      let awbGain = [1, 1, 1];
-      if (neutralCount >= 490) {
-        const avgR = sumR / neutralCount;
-        const avgG = sumG / neutralCount;
-        const avgB = sumB / neutralCount;
-        const avg = (avgR + avgG + avgB) / 3;
-        const gR = clamp(1 + (avg / Math.max(avgR, 1) - 1) * 0.38, 0.91, 1.09);
-        const gG = clamp(1 + (avg / Math.max(avgG, 1) - 1) * 0.38, 0.91, 1.09);
-        const gB = clamp(1 + (avg / Math.max(avgB, 1) - 1) * 0.38, 0.91, 1.09);
-        const lumaNorm = Math.max(0.5, 0.2126 * gR + 0.7152 * gG + 0.0722 * gB);
-        awbGain = [gR / lumaNorm, gG / lumaNorm, gB / lumaNorm];
-      }
-
-      return { autoBlack, autoShadow, autoHighlight, autoContrast, awbGain };
+      // Trust the device camera hardware AWB so skin tones & natural whites match the native camera app
+      return { autoBlack, autoShadow, autoHighlight, autoContrast, awbGain: [1, 1, 1] };
     } catch {
-      return cloneStats(NEUTRAL_BASELINE_STATS);
+      return cloneStats(LIVE_SMART_BASELINE_STATS);
     }
-  }
-
-  _lerpToward(target, alpha) {
-    const s = this._stats;
-    s.autoBlack += (target.autoBlack - s.autoBlack) * alpha;
-    s.autoShadow += (target.autoShadow - s.autoShadow) * alpha;
-    s.autoHighlight += (target.autoHighlight - s.autoHighlight) * alpha;
-    s.autoContrast += (target.autoContrast - s.autoContrast) * alpha;
-    s.awbGain[0] += (target.awbGain[0] - s.awbGain[0]) * alpha;
-    s.awbGain[1] += (target.awbGain[1] - s.awbGain[1]) * alpha;
-    s.awbGain[2] += (target.awbGain[2] - s.awbGain[2]) * alpha;
-  }
-
-  smoothAnalyze(sourceEl, { smartEnhance = true, locked = false, now = performance.now() } = {}) {
-    if (!smartEnhance) {
-      this._lerpToward(IDENTITY_SCENE_STATS, 0.28);
-      return cloneStats(this._stats);
-    }
-    if (locked && this._hasAnalyzed) {
-      return cloneStats(this._stats);
-    }
-    if (!this._hasAnalyzed || now - this._lastAnalyzeTime >= 180) {
-      this._target = this.analyzeRaw(sourceEl);
-      this._lastAnalyzeTime = now;
-      if (!this._hasAnalyzed) {
-        this._stats = cloneStats(this._target);
-        this._hasAnalyzed = true;
-        return cloneStats(this._stats);
-      }
-    }
-    this._lerpToward(this._target, 0.18);
-    return cloneStats(this._stats);
   }
 
   analyzeImmediate(sourceEl, { smartEnhance = true, locked = false } = {}) {
@@ -223,13 +163,11 @@ export class SceneAnalyzer {
       return cloneStats(IDENTITY_SCENE_STATS);
     }
     if (locked && this._hasAnalyzed) {
-      return cloneStats(this._stats);
+      return cloneStats(this._lastStats);
     }
     const raw = this.analyzeRaw(sourceEl);
-    this._target = cloneStats(raw);
-    this._stats = cloneStats(raw);
+    this._lastStats = cloneStats(raw);
     this._hasAnalyzed = true;
-    this._lastAnalyzeTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return raw;
   }
 }
@@ -238,11 +176,13 @@ export function computeIspUniforms({
   recipe = {},
   evOffset = 0,
   tuning = DEFAULT_COLOR_TUNING,
-  smartEnhance = true,
+  smartEnhance = false,
   sceneStats = null,
 } = {}) {
   const t = { ...DEFAULT_COLOR_TUNING, ...(tuning || {}) };
-  const stats = smartEnhance ? sceneStats || NEUTRAL_BASELINE_STATS : IDENTITY_SCENE_STATS;
+  const stats = smartEnhance
+    ? sceneStats || LIVE_SMART_BASELINE_STATS
+    : IDENTITY_SCENE_STATS;
 
   const tempFromTuning = clamp((Number(t.temperature) || 0) / 100, -1, 1) * 0.75;
   const temp = clamp((recipe.temperature || 0) + tempFromTuning, -1.2, 1.2);
@@ -261,22 +201,22 @@ export function computeIspUniforms({
   const shadowLift = clamp(
     (recipe.shadowLift || 0) + (smartEnhance ? stats.autoShadow : 0) + toneShadow,
     -0.35,
-    0.48
+    0.45
   );
   const highlightRec = clamp(
     (recipe.highlightRec || 0) + (smartEnhance ? stats.autoHighlight : 0) + toneHighlight,
     0,
-    0.65
+    0.55
   );
   const highlightRoll = clamp(
-    (recipe.highlightRoll ?? 0.08) + (smartEnhance ? 0.12 : 0) + toneRoll,
+    (recipe.highlightRoll || 0) + (smartEnhance ? 0.1 : 0) + toneRoll,
     0,
-    0.6
+    0.55
   );
   const blackPoint = clamp(
     (recipe.blackPoint || 0) + (smartEnhance ? stats.autoBlack : 0),
     0,
-    0.12
+    0.1
   );
   const contrast = clamp(
     (recipe.contrast || 0) + (smartEnhance ? stats.autoContrast : 0) + toneContrast,
@@ -315,19 +255,12 @@ export function computeIspUniforms({
 
   const vignette = clamp(recipe.vignette || 0, 0, 0.5);
 
-  const sharpInput = t.sharpness === undefined || t.sharpness === null ? 35 : Number(t.sharpness);
+  const sharpInput =
+    t.sharpness === undefined || t.sharpness === null ? DEFAULT_COLOR_TUNING.sharpness : Number(t.sharpness);
   const sharpNorm = clamp(sharpInput / 100, 0, 1);
   const sharpness = clamp(sharpNorm * 0.9 + (recipe.sharpnessBoost || 0), 0, 1.1);
 
   const ev = clamp(Number(evOffset) || 0, -2.5, 2.5);
-  const awbGain =
-    smartEnhance && Array.isArray(stats.awbGain) && stats.awbGain.length === 3
-      ? [
-          clamp(Number(stats.awbGain[0]) || 1, 0.85, 1.15),
-          clamp(Number(stats.awbGain[1]) || 1, 0.85, 1.15),
-          clamp(Number(stats.awbGain[2]) || 1, 0.85, 1.15),
-        ]
-      : [1, 1, 1];
 
   return {
     ev,
@@ -347,8 +280,37 @@ export function computeIspUniforms({
     highlightTint,
     vignette,
     sharpness,
-    awbGain,
+    awbGain: [1, 1, 1],
   };
+}
+
+export function isIdentityUniforms(u) {
+  if (!u) return true;
+  return (
+    u.sharpness <= 0.005 &&
+    Math.abs(u.awbGain[0] - 1) < 0.001 &&
+    Math.abs(u.awbGain[1] - 1) < 0.001 &&
+    Math.abs(u.awbGain[2] - 1) < 0.001 &&
+    Math.abs(u.temp) < 0.001 &&
+    Math.abs(u.tint) < 0.001 &&
+    Math.abs(u.ev) < 0.001 &&
+    u.highlightRoll <= 0.001 &&
+    u.blackPoint <= 0.0001 &&
+    Math.abs(u.shadowLift) < 0.001 &&
+    u.highlightRec <= 0.001 &&
+    Math.abs(u.contrast) < 0.001 &&
+    u.fade <= 0.0001 &&
+    Math.abs(u.vibrance) < 0.001 &&
+    Math.abs(u.saturation - 1) < 0.001 &&
+    u.mono <= 0.001 &&
+    Math.abs(u.shadowTint[0]) < 0.001 &&
+    Math.abs(u.shadowTint[1]) < 0.001 &&
+    Math.abs(u.shadowTint[2]) < 0.001 &&
+    Math.abs(u.highlightTint[0]) < 0.001 &&
+    Math.abs(u.highlightTint[1]) < 0.001 &&
+    Math.abs(u.highlightTint[2]) < 0.001 &&
+    u.vignette <= 0.001
+  );
 }
 
 const VERTEX_SHADER_SRC = `
@@ -357,24 +319,25 @@ attribute vec2 aTexCoord;
 uniform vec2 uUvOffset;
 uniform vec2 uUvScale;
 uniform float uMirror;
-varying vec2 vTexUv;
-varying vec2 vOutUv;
+varying highp vec2 vTexUv;
+varying mediump vec2 vOutUv;
 
 void main() {
   vOutUv = aTexCoord;
   float tx = mix(aTexCoord.x, 1.0 - aTexCoord.x, uMirror);
-  vTexUv = uUvOffset + vec2(tx, aTexCoord.y) * uUvScale;
+  float ty = 1.0 - aTexCoord.y;
+  vTexUv = uUvOffset + vec2(tx, ty) * uUvScale;
   gl_Position = vec4(aPos, 0.0, 1.0);
 }
 `;
 
 const FRAGMENT_SHADER_SRC = `
-precision highp float;
+precision mediump float;
 
 uniform sampler2D uTex;
-uniform vec2 uTexelSize;
-uniform vec2 uUvMin;
-uniform vec2 uUvMax;
+uniform highp vec2 uTexelSize;
+uniform highp vec2 uUvMin;
+uniform highp vec2 uUvMax;
 
 uniform float uSharpness;
 uniform vec3 uAwbGain;
@@ -395,8 +358,8 @@ uniform vec3 uShadowTint;
 uniform vec3 uHighlightTint;
 uniform float uVignette;
 
-varying vec2 vTexUv;
-varying vec2 vOutUv;
+varying highp vec2 vTexUv;
+varying mediump vec2 vOutUv;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -405,16 +368,16 @@ float getLuma(vec3 rgb) {
 }
 
 void main() {
-  vec2 uv = clamp(vTexUv, uUvMin, uUvMax);
+  highp vec2 uv = clamp(vTexUv, uUvMin, uUvMax);
   vec3 c = texture2D(uTex, uv).rgb;
 
-  // Stage 2: Luma-only noise-cored CAS sharpening
+  // Stage 2: Luma-only noise-cored CAS sharpening (bypassed for 1-tap preview/video)
   if (uSharpness > 0.005) {
-    vec2 dx = vec2(uTexelSize.x, 0.0);
-    vec2 dy = vec2(0.0, uTexelSize.y);
+    highp vec2 dx = vec2(uTexelSize.x, 0.0);
+    highp vec2 dy = vec2(0.0, uTexelSize.y);
     float lc = getLuma(c);
-    float lt = getLuma(texture2D(uTex, clamp(uv + dy, uUvMin, uUvMax)).rgb);
-    float lb = getLuma(texture2D(uTex, clamp(uv - dy, uUvMin, uUvMax)).rgb);
+    float lt = getLuma(texture2D(uTex, clamp(uv - dy, uUvMin, uUvMax)).rgb);
+    float lb = getLuma(texture2D(uTex, clamp(uv + dy, uUvMin, uUvMax)).rgb);
     float ll = getLuma(texture2D(uTex, clamp(uv - dx, uUvMin, uUvMax)).rgb);
     float lr = getLuma(texture2D(uTex, clamp(uv + dx, uUvMin, uUvMax)).rgb);
 
@@ -428,7 +391,7 @@ void main() {
     c = clamp(c + vec3(delta), 0.0, 1.0);
   }
 
-  // Stage 3: Perceptual AWB + optical Kelvin temperature & tint
+  // Stage 3: Optical Kelvin temperature & tint (preserves hardware AWB when neutral)
   c *= uAwbGain;
   if (abs(uTemp) > 0.001 || abs(uTint) > 0.001) {
     float lumaBefore = getLuma(c);
@@ -439,21 +402,23 @@ void main() {
     c *= mix(1.0, lumaBefore / lumaAfter, 0.75);
   }
 
-  // Stage 4: Exposure + filmic highlight shoulder roll-off
-  if (abs(uEv) > 0.001) {
-    c *= pow(2.0, uEv * 0.55);
+  // Stage 4: Exposure + white-preserving highlight shoulder (only compresses gain > 1.0)
+  float evGain = abs(uEv) > 0.001 ? pow(2.0, uEv * 0.55) : 1.0;
+  if (evGain != 1.0) {
+    c *= evGain;
   }
-  if (uHighlightRoll > 0.001) {
+  if (evGain > 1.001 && uHighlightRoll > 0.001) {
     float knee = 0.78;
     float headroom = 0.22;
-    float stiffness = 1.0 + uHighlightRoll * 1.5;
-    vec3 over = max(c - knee, vec3(0.0));
-    vec3 rolled = knee + (over * headroom) / (over + headroom * stiffness);
-    c = mix(c, rolled, step(vec3(knee), c));
+    vec3 t = clamp((c - knee) / max(evGain - knee, 0.001), 0.0, 1.0);
+    vec3 rolled = knee + headroom * (1.0 - (1.0 - t) * (1.0 - t));
+    float blend = clamp(uHighlightRoll * 2.0, 0.0, 1.0);
+    vec3 target = mix(clamp(c, 0.0, 1.0), rolled, blend);
+    c = mix(c, target, step(vec3(knee), c));
   }
   c = clamp(c, 0.0, 1.0);
 
-  // Stage 5: Black-point haze removal + shadow lift + highlight recovery
+  // Stage 5: Black-point haze removal + shadow lift + bell-shaped highlight recovery (white stays 1.0)
   if (uBlackPoint > 0.0001) {
     c = clamp((c - uBlackPoint) / max(1.0 - uBlackPoint, 0.001), 0.0, 1.0);
   }
@@ -465,8 +430,9 @@ void main() {
   }
   if (uHighlightRec > 0.001) {
     float y5b = getLuma(c);
-    float hiMask = pow(clamp((y5b - 0.45) / 0.55, 0.0, 1.0), 1.5);
-    c = clamp(c * (1.0 - uHighlightRec * 0.24 * hiMask), 0.0, 1.0);
+    float ht = clamp((y5b - 0.55) / 0.45, 0.0, 1.0);
+    float hiMask = sin(ht * 3.14159265);
+    c = clamp(c * (1.0 - uHighlightRec * 0.14 * hiMask), 0.0, 1.0);
   }
 
   // Stage 6: Smooth filmic S-curve contrast + matte fade
@@ -479,27 +445,31 @@ void main() {
   }
 
   // Stage 7: Skin-tone-protected vibrance + saturation
-  float y7 = getLuma(c);
-  float maxC = max(c.r, max(c.g, c.b));
-  float minC = min(c.r, min(c.g, c.b));
-  float sat = maxC > 0.0001 ? (maxC - minC) / maxC : 0.0;
-  float skinWeight =
-    clamp((c.r - c.g) * 3.5, 0.0, 1.0) *
-    clamp((c.g - c.b) * 3.5, 0.0, 1.0) *
-    (1.0 - smoothstep(0.22, 0.65, abs(c.r - c.b)));
-  float vibAmt = uVibrance * (1.0 - sat * 0.75) * (1.0 - skinWeight * 0.58);
-  float totalSat = clamp(uSaturation + vibAmt, 0.0, 1.85);
-  c = clamp(mix(vec3(y7), c, totalSat), 0.0, 1.0);
+  if (abs(uVibrance) > 0.001 || abs(uSaturation - 1.0) > 0.001) {
+    float y7 = getLuma(c);
+    float maxC = max(c.r, max(c.g, c.b));
+    float minC = min(c.r, min(c.g, c.b));
+    float sat = maxC > 0.0001 ? (maxC - minC) / maxC : 0.0;
+    float skinWeight =
+      clamp((c.r - c.g) * 3.5, 0.0, 1.0) *
+      clamp((c.g - c.b) * 3.5, 0.0, 1.0) *
+      (1.0 - smoothstep(0.22, 0.65, abs(c.r - c.b)));
+    float vibAmt = uVibrance * (1.0 - sat * 0.75) * (1.0 - skinWeight * 0.58);
+    float totalSat = clamp(uSaturation + vibAmt, 0.0, 1.85);
+    c = clamp(mix(vec3(y7), c, totalSat), 0.0, 1.0);
+  }
 
   // Stage 8: Silver-halide monochrome + 3-way split toning
   if (uMono > 0.001) {
     float bw = dot(c, uMonoWeights);
     c = mix(c, vec3(bw), uMono);
   }
-  float y8 = getLuma(c);
-  float sToneW = pow(clamp(1.0 - y8 * 1.4, 0.0, 1.0), 1.5);
-  float hToneW = pow(clamp((y8 - 0.35) / 0.65, 0.0, 1.0), 1.4);
-  c = clamp(c + uShadowTint * sToneW + uHighlightTint * hToneW, 0.0, 1.0);
+  if (dot(abs(uShadowTint), vec3(1.0)) > 0.0005 || dot(abs(uHighlightTint), vec3(1.0)) > 0.0005) {
+    float y8 = getLuma(c);
+    float sToneW = pow(clamp(1.0 - y8 * 1.4, 0.0, 1.0), 1.5);
+    float hToneW = pow(clamp((y8 - 0.35) / 0.65, 0.0, 1.0), 1.4);
+    c = clamp(c + uShadowTint * sToneW + uHighlightTint * hToneW, 0.0, 1.0);
+  }
 
   // Stage 9: Subtle optical vignette
   if (uVignette > 0.001) {
@@ -513,9 +483,8 @@ void main() {
 `;
 
 export class WebGLIspRenderer {
-  constructor(canvas = null, { wideColor = true, preserveDrawingBuffer = false } = {}) {
+  constructor(canvas = null, { preserveDrawingBuffer = false } = {}) {
     this.canvas = canvas || (typeof document !== 'undefined' ? document.createElement('canvas') : null);
-    this.wideColor = Boolean(wideColor);
     this.preserveDrawingBuffer = Boolean(preserveDrawingBuffer);
     this.gl = null;
     this.program = null;
@@ -547,7 +516,6 @@ export class WebGLIspRenderer {
 
       this.gl = gl;
       this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
-      this.setWideColor(this.wideColor);
 
       const vs = this._compileShader(gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
       const fs = this._compileShader(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
@@ -567,7 +535,6 @@ export class WebGLIspRenderer {
       this.program = prog;
       gl.useProgram(prog);
 
-      // Interleaved quad: (x, y, u, v)
       const verts = new Float32Array([
         -1, -1, 0, 0,
          1, -1, 1, 0,
@@ -587,7 +554,9 @@ export class WebGLIspRenderer {
       gl.vertexAttribPointer(aTexCoord, 2, gl.FLOAT, false, 16, 8);
 
       const tex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -624,6 +593,7 @@ export class WebGLIspRenderer {
       for (const name of names) {
         this.uniformLocs[name] = gl.getUniformLocation(prog, name);
       }
+      gl.uniform1i(this.uniformLocs.uTex, 0);
 
       this.canvas.addEventListener(
         'webglcontextlost',
@@ -652,28 +622,12 @@ export class WebGLIspRenderer {
     return shader;
   }
 
-  setWideColor(enabled) {
-    this.wideColor = Boolean(enabled);
-    if (!this.gl) return;
-    const targetSpace = this.wideColor ? 'display-p3' : 'srgb';
-    try {
-      if ('drawingBufferColorSpace' in this.gl) {
-        this.gl.drawingBufferColorSpace = targetSpace;
-      }
-      if ('unpackColorSpace' in this.gl) {
-        this.gl.unpackColorSpace = targetSpace;
-      }
-    } catch {
-      // Browser may only support srgb
-    }
+  setWideColor() {
+    // Keep WebGL in standard sRGB space to match BT.709/sRGB getUserMedia video without gamut shift
   }
 
   getActiveColorSpace() {
-    try {
-      return this.gl?.drawingBufferColorSpace === 'display-p3' ? 'display-p3' : 'srgb';
-    } catch {
-      return 'srgb';
-    }
+    return 'srgb';
   }
 
   canRenderDimensions(w, h) {
@@ -689,6 +643,7 @@ export class WebGLIspRenderer {
     cropRect,
     mirror = false,
     uniforms,
+    skipSharpen = false,
   }) {
     if (!this.ok || !this.gl || !source) return false;
     const sw = Math.max(1, srcWidth || source.videoWidth || source.width || 1);
@@ -710,29 +665,23 @@ export class WebGLIspRenderer {
       }
 
       gl.viewport(0, 0, ow, oh);
-      gl.useProgram(this.program);
-
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
 
       const u0 = clamp(rect.sx / sw, 0, 1);
+      const v0 = clamp(rect.sy / sh, 0, 1);
       const uScale = clamp(rect.sw / sw, 0.0001, 1 - u0);
-      const vBottom = clamp(1 - (rect.sy + rect.sh) / sh, 0, 1);
-      const vScale = clamp(rect.sh / sh, 0.0001, 1 - vBottom);
+      const vScale = clamp(rect.sh / sh, 0.0001, 1 - v0);
 
       const locs = this.uniformLocs;
-      gl.uniform1i(locs.uTex, 0);
-      gl.uniform2f(locs.uUvOffset, u0, vBottom);
+      gl.uniform2f(locs.uUvOffset, u0, v0);
       gl.uniform2f(locs.uUvScale, uScale, vScale);
       gl.uniform1f(locs.uMirror, mirror ? 1.0 : 0.0);
       gl.uniform2f(locs.uTexelSize, 1.0 / sw, 1.0 / sh);
-      gl.uniform2f(locs.uUvMin, u0 + 0.5 / sw, vBottom + 0.5 / sh);
-      gl.uniform2f(locs.uUvMax, u0 + uScale - 0.5 / sw, vBottom + vScale - 0.5 / sh);
+      gl.uniform2f(locs.uUvMin, u0 + 0.5 / sw, v0 + 0.5 / sh);
+      gl.uniform2f(locs.uUvMax, u0 + uScale - 0.5 / sw, v0 + vScale - 0.5 / sh);
 
       const u = uniforms || computeIspUniforms();
-      gl.uniform1f(locs.uSharpness, u.sharpness);
+      gl.uniform1f(locs.uSharpness, skipSharpen ? 0.0 : u.sharpness);
       gl.uniform3f(locs.uAwbGain, u.awbGain[0], u.awbGain[1], u.awbGain[2]);
       gl.uniform1f(locs.uTemp, u.temp);
       gl.uniform1f(locs.uTint, u.tint);
@@ -774,34 +723,6 @@ export class WebGLIspRenderer {
 function smoothstep(edge0, edge1, x) {
   const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
-}
-
-function isIdentityUniforms(u) {
-  return (
-    u.sharpness <= 0.005 &&
-    Math.abs(u.awbGain[0] - 1) < 0.001 &&
-    Math.abs(u.awbGain[1] - 1) < 0.001 &&
-    Math.abs(u.awbGain[2] - 1) < 0.001 &&
-    Math.abs(u.temp) < 0.001 &&
-    Math.abs(u.tint) < 0.001 &&
-    Math.abs(u.ev) < 0.001 &&
-    u.highlightRoll <= 0.001 &&
-    u.blackPoint <= 0.0001 &&
-    Math.abs(u.shadowLift) < 0.001 &&
-    u.highlightRec <= 0.001 &&
-    Math.abs(u.contrast) < 0.001 &&
-    u.fade <= 0.0001 &&
-    Math.abs(u.vibrance) < 0.001 &&
-    Math.abs(u.saturation - 1) < 0.001 &&
-    u.mono <= 0.001 &&
-    Math.abs(u.shadowTint[0]) < 0.001 &&
-    Math.abs(u.shadowTint[1]) < 0.001 &&
-    Math.abs(u.shadowTint[2]) < 0.001 &&
-    Math.abs(u.highlightTint[0]) < 0.001 &&
-    Math.abs(u.highlightTint[1]) < 0.001 &&
-    Math.abs(u.highlightTint[2]) < 0.001 &&
-    u.vignette <= 0.001
-  );
 }
 
 export function applyIspToImageData(imageData, uniforms, { skipSharpen = false } = {}) {
@@ -855,8 +776,10 @@ export function applyIspToImageData(imageData, uniforms, { skipSharpen = false }
   const tempB = 1 - u.temp * 0.18 + u.tint * 0.06;
 
   const evGain = Math.abs(u.ev) > 0.001 ? Math.pow(2, u.ev * 0.55) : 1;
-  const hasRoll = u.highlightRoll > 0.001;
-  const rollDenomBase = 0.22 * (1 + u.highlightRoll * 1.5);
+  const hasRoll = evGain > 1.001 && u.highlightRoll > 0.001;
+  const rollBlend = clamp(u.highlightRoll * 2.0, 0, 1);
+  const rollSpan = Math.max(evGain - 0.78, 0.001);
+
   const hasBlack = u.blackPoint > 0.0001;
   const blackInv = 1 / Math.max(1 - u.blackPoint, 0.001);
   const hasShadow = Math.abs(u.shadowLift) > 0.001;
@@ -864,6 +787,7 @@ export function applyIspToImageData(imageData, uniforms, { skipSharpen = false }
   const hasContrast = Math.abs(u.contrast) > 0.001;
   const contrastMix = clamp(u.contrast * 1.25, -0.5, 0.95);
   const hasFade = u.fade > 0.0001;
+  const hasVibSat = Math.abs(u.vibrance) > 0.001 || Math.abs(u.saturation - 1) > 0.001;
   const hasMono = u.mono > 0.001;
   const hasSplit =
     Math.abs(u.shadowTint[0]) > 0.0005 ||
@@ -899,16 +823,22 @@ export function applyIspToImageData(imageData, uniforms, { skipSharpen = false }
 
     if (hasRoll) {
       if (r > 0.78) {
-        const over = r - 0.78;
-        r = 0.78 + (over * 0.22) / (over + rollDenomBase);
+        const t = clamp((r - 0.78) / rollSpan, 0, 1);
+        const rolled = 0.78 + 0.22 * (1 - (1 - t) * (1 - t));
+        const clampedR = clamp(r, 0, 1);
+        r = clampedR + (rolled - clampedR) * rollBlend;
       }
       if (g > 0.78) {
-        const over = g - 0.78;
-        g = 0.78 + (over * 0.22) / (over + rollDenomBase);
+        const t = clamp((g - 0.78) / rollSpan, 0, 1);
+        const rolled = 0.78 + 0.22 * (1 - (1 - t) * (1 - t));
+        const clampedG = clamp(g, 0, 1);
+        g = clampedG + (rolled - clampedG) * rollBlend;
       }
       if (b > 0.78) {
-        const over = b - 0.78;
-        b = 0.78 + (over * 0.22) / (over + rollDenomBase);
+        const t = clamp((b - 0.78) / rollSpan, 0, 1);
+        const rolled = 0.78 + 0.22 * (1 - (1 - t) * (1 - t));
+        const clampedB = clamp(b, 0, 1);
+        b = clampedB + (rolled - clampedB) * rollBlend;
       }
     }
 
@@ -935,8 +865,9 @@ export function applyIspToImageData(imageData, uniforms, { skipSharpen = false }
 
     if (hasHiRec) {
       const y5b = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const hiMask = Math.pow(clamp((y5b - 0.45) / 0.55, 0, 1), 1.5);
-      const mul = 1 - u.highlightRec * 0.24 * hiMask;
+      const ht = clamp((y5b - 0.55) / 0.45, 0, 1);
+      const hiMask = Math.sin(ht * Math.PI);
+      const mul = 1 - u.highlightRec * 0.14 * hiMask;
       r = clamp(r * mul, 0, 1);
       g = clamp(g * mul, 0, 1);
       b = clamp(b * mul, 0, 1);
@@ -957,19 +888,21 @@ export function applyIspToImageData(imageData, uniforms, { skipSharpen = false }
       b = b * (1 - u.fade) + u.fade;
     }
 
-    const y7 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-    const sat = maxC > 0.0001 ? (maxC - minC) / maxC : 0;
-    const skinWeight =
-      clamp((r - g) * 3.5, 0, 1) *
-      clamp((g - b) * 3.5, 0, 1) *
-      (1 - smoothstep(0.22, 0.65, Math.abs(r - b)));
-    const vibAmt = u.vibrance * (1 - sat * 0.75) * (1 - skinWeight * 0.58);
-    const totalSat = clamp(u.saturation + vibAmt, 0, 1.85);
-    r = clamp(y7 + (r - y7) * totalSat, 0, 1);
-    g = clamp(y7 + (g - y7) * totalSat, 0, 1);
-    b = clamp(y7 + (b - y7) * totalSat, 0, 1);
+    if (hasVibSat) {
+      const y7 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+      const sat = maxC > 0.0001 ? (maxC - minC) / maxC : 0;
+      const skinWeight =
+        clamp((r - g) * 3.5, 0, 1) *
+        clamp((g - b) * 3.5, 0, 1) *
+        (1 - smoothstep(0.22, 0.65, Math.abs(r - b)));
+      const vibAmt = u.vibrance * (1 - sat * 0.75) * (1 - skinWeight * 0.58);
+      const totalSat = clamp(u.saturation + vibAmt, 0, 1.85);
+      r = clamp(y7 + (r - y7) * totalSat, 0, 1);
+      g = clamp(y7 + (g - y7) * totalSat, 0, 1);
+      b = clamp(y7 + (b - y7) * totalSat, 0, 1);
+    }
 
     if (hasMono) {
       const bw = r * u.monoWeights[0] + g * u.monoWeights[1] + b * u.monoWeights[2];
@@ -1037,7 +970,7 @@ export function applyCpuIspToCanvas(
   }
 }
 
-export function waitNextVideoFrame(videoEl, timeoutMs = 85) {
+export function waitNextVideoFrame(videoEl, timeoutMs = 60) {
   return new Promise((resolve) => {
     let done = false;
     const finish = () => {
@@ -1084,32 +1017,25 @@ function measureSharpnessScore(probeCtx, sourceCanvas) {
 export async function captureDenoisedSource({
   videoEl,
   cropRect,
-  multiFrame = true,
-  wideColor = true,
+  multiFrame = false,
 }) {
   const sw = Math.max(2, cropRect.sw);
   const sh = Math.max(2, cropRect.sh);
   const pixels = sw * sh;
-  const useP3 = Boolean(wideColor && supportsDisplayP3Canvas());
-  const colorSpace = useP3 ? 'display-p3' : 'srgb';
-  const ctxOpts = useP3
-    ? { colorSpace: 'display-p3', willReadFrequently: true }
-    : { willReadFrequently: true };
+  const frameCount = !multiFrame ? 1 : pixels <= 13_000_000 ? 2 : 1;
 
-  const frameCount = !multiFrame ? 1 : pixels <= 4_500_000 ? 3 : pixels <= 13_000_000 ? 2 : 1;
-
-  const makeFrameCanvas = () => {
+  const makeFrameCanvas = (willRead = false) => {
     const c = document.createElement('canvas');
     c.width = sw;
     c.height = sh;
-    const ctx = c.getContext('2d', ctxOpts) || c.getContext('2d');
+    const ctx = c.getContext('2d', willRead ? { willReadFrequently: true } : undefined);
     ctx.drawImage(videoEl, cropRect.sx, cropRect.sy, sw, sh, 0, 0, sw, sh);
     return { canvas: c, ctx };
   };
 
   if (frameCount === 1) {
-    const { canvas } = makeFrameCanvas();
-    return { canvas, framesUsed: 1, denoised: false, colorSpace };
+    const { canvas } = makeFrameCanvas(false);
+    return { canvas, framesUsed: 1, denoised: false, colorSpace: 'srgb' };
   }
 
   const probeCanvas = document.createElement('canvas');
@@ -1119,89 +1045,63 @@ export async function captureDenoisedSource({
 
   const captured = [];
   try {
-    for (let f = 0; f < frameCount; f++) {
-      if (f > 0) {
-        await waitNextVideoFrame(videoEl, 85);
-      }
-      const frame = makeFrameCanvas();
-      const score = measureSharpnessScore(probeCtx, frame.canvas);
-      captured.push({ ...frame, score });
-    }
+    captured.push(makeFrameCanvas(true));
+    captured[0].score = measureSharpnessScore(probeCtx, captured[0].canvas);
 
-    let bestIdx = 0;
-    for (let i = 1; i < captured.length; i++) {
-      if (captured[i].score > captured[bestIdx].score) {
-        bestIdx = i;
-      }
-    }
+    await waitNextVideoFrame(videoEl, 60);
+    captured.push(makeFrameCanvas(true));
+    captured[1].score = measureSharpnessScore(probeCtx, captured[1].canvas);
+
+    const bestIdx = captured[1].score > captured[0].score ? 1 : 0;
+    const otherIdx = bestIdx === 0 ? 1 : 0;
 
     const base = captured[bestIdx];
+    const other = captured[otherIdx];
     const baseImg = base.ctx.getImageData(0, 0, sw, sh);
+    const otherImg = other.ctx.getImageData(0, 0, sw, sh);
     const bd = baseImg.data;
+    const od = otherImg.data;
     const totalBytes = bd.length;
 
-    const accR = new Float32Array(totalBytes >> 2);
-    const accG = new Float32Array(totalBytes >> 2);
-    const accB = new Float32Array(totalBytes >> 2);
-    const accW = new Float32Array(totalBytes >> 2);
-
-    for (let p = 0, i = 0; i < totalBytes; p++, i += 4) {
-      accR[p] = bd[i];
-      accG[p] = bd[i + 1];
-      accB[p] = bd[i + 2];
-      accW[p] = 1.0;
-    }
-
-    for (let f = 0; f < captured.length; f++) {
-      if (f === bestIdx) continue;
-      const otherImg = captured[f].ctx.getImageData(0, 0, sw, sh);
-      const od = otherImg.data;
-      for (let p = 0, i = 0; i < totalBytes; p++, i += 4) {
-        const diff =
-          Math.abs(od[i] - bd[i]) +
-          Math.abs(od[i + 1] - bd[i + 1]) +
-          Math.abs(od[i + 2] - bd[i + 2]);
-        if (diff < 42) {
-          const t = 1 - diff / 42;
-          const w = t * t;
-          accR[p] += od[i] * w;
-          accG[p] += od[i + 1] * w;
-          accB[p] += od[i + 2] * w;
-          accW[p] += w;
-        }
+    // Zero-allocation in-place static pixel blend
+    for (let i = 0; i < totalBytes; i += 4) {
+      const diff =
+        Math.abs(od[i] - bd[i]) +
+        Math.abs(od[i + 1] - bd[i + 1]) +
+        Math.abs(od[i + 2] - bd[i + 2]);
+      if (diff < 36) {
+        const t = 1 - diff / 36;
+        const alpha = 0.5 * t * t;
+        const inv = 1 - alpha;
+        bd[i] = Math.round(bd[i] * inv + od[i] * alpha);
+        bd[i + 1] = Math.round(bd[i + 1] * inv + od[i + 1] * alpha);
+        bd[i + 2] = Math.round(bd[i + 2] * inv + od[i + 2] * alpha);
       }
-      captured[f].canvas.width = 0;
-      captured[f].canvas.height = 0;
-    }
-
-    for (let p = 0, i = 0; i < totalBytes; p++, i += 4) {
-      const invW = 1 / accW[p];
-      bd[i] = clamp(Math.round(accR[p] * invW), 0, 255);
-      bd[i + 1] = clamp(Math.round(accG[p] * invW), 0, 255);
-      bd[i + 2] = clamp(Math.round(accB[p] * invW), 0, 255);
     }
 
     base.ctx.putImageData(baseImg, 0, 0);
+    other.canvas.width = 0;
+    other.canvas.height = 0;
     probeCanvas.width = 0;
     probeCanvas.height = 0;
 
     return {
       canvas: base.canvas,
-      framesUsed: frameCount,
+      framesUsed: 2,
       denoised: true,
-      colorSpace,
+      colorSpace: 'srgb',
     };
   } catch {
-    for (let i = 1; i < captured.length; i++) {
-      captured[i].canvas.width = 0;
-      captured[i].canvas.height = 0;
+    if (captured[1]) {
+      captured[1].canvas.width = 0;
+      captured[1].canvas.height = 0;
     }
     probeCanvas.width = 0;
     probeCanvas.height = 0;
     if (captured[0]) {
-      return { canvas: captured[0].canvas, framesUsed: 1, denoised: false, colorSpace };
+      return { canvas: captured[0].canvas, framesUsed: 1, denoised: false, colorSpace: 'srgb' };
     }
-    const { canvas } = makeFrameCanvas();
-    return { canvas, framesUsed: 1, denoised: false, colorSpace };
+    const { canvas } = makeFrameCanvas(false);
+    return { canvas, framesUsed: 1, denoised: false, colorSpace: 'srgb' };
   }
 }

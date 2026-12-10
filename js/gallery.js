@@ -1,5 +1,6 @@
 import {
   listMediaItems,
+  countMediaItems,
   deleteMediaItems,
   shareMediaItems,
   downloadMediaItem,
@@ -11,8 +12,9 @@ import {
 import { getFilterById } from './filters.js';
 
 export class GalleryController {
-  constructor({ onLibraryChange, onToast }) {
+  constructor({ onLibraryChange, onQuickUpdate, onToast }) {
     this.onLibraryChange = onLibraryChange;
+    this.onQuickUpdate = onQuickUpdate;
     this.onToast = onToast;
 
     this.modalEl = document.getElementById('gallery-modal');
@@ -151,6 +153,17 @@ export class GalleryController {
     this._renderGrid();
     if (typeof this.onLibraryChange === 'function') {
       this.onLibraryChange(this.items);
+    }
+  }
+
+  async notifyItemAdded(record) {
+    if (this.isOpen()) {
+      await this.refresh();
+      return;
+    }
+    const totalCount = await countMediaItems();
+    if (typeof this.onQuickUpdate === 'function') {
+      this.onQuickUpdate(record, totalCount);
     }
   }
 
@@ -330,15 +343,18 @@ export class GalleryController {
     const filter = getFilterById(item.filterId);
     const mp = item.width && item.height ? ((item.width * item.height) / 1_000_000).toFixed(1) : '—';
     const formatLabel = item.type === 'video' ? (item.mimeType.includes('mp4') ? 'MP4' : 'WebM') : item.mimeType === 'image/png' ? 'PNG (無劣化)' : 'JPEG';
-    const ispTags = [item.colorSpace === 'display-p3' ? 'Display-P3' : 'sRGB'];
+    const ispTags = [];
     if (item.enhanced) ispTags.push('スマートHDR');
     if (item.framesUsed && item.framesUsed > 1) ispTags.push(`${item.framesUsed}フレーム合成`);
+    if (ispTags.length === 0) {
+      ispTags.push(item.filterId && item.filterId !== 'original' ? 'スタイル適用' : '標準 (ネイティブ)');
+    }
 
     this.infoListEl.innerHTML = `
       <div class="info-row"><span>ファイル名</span><strong>${item.filename}</strong></div>
       <div class="info-row"><span>解像度</span><strong>${item.width} × ${item.height} (${mp} MP)</strong></div>
       <div class="info-row"><span>形式 / サイズ</span><strong>${formatLabel} · ${formatBytes(item.size)}</strong></div>
-      <div class="info-row"><span>色彩 / 補正</span><strong>${ispTags.join(' · ')}</strong></div>
+      <div class="info-row"><span>画質 / 補正</span><strong>${ispTags.join(' · ')}</strong></div>
       <div class="info-row"><span>フィルター / 比率</span><strong>${filter.name} · ${item.aspectRatio || '4:3'}</strong></div>
       ${item.type === 'video' ? `<div class="info-row"><span>再生時間</span><strong>${formatDuration(item.durationMs)}</strong></div>` : ''}
       <div class="info-row"><span>撮影日時</span><strong>${formatTimestamp(item.createdAt)}</strong></div>

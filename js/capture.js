@@ -4,7 +4,7 @@ import {
   applyCpuIspToCanvas,
   captureDenoisedSource,
   computeIspUniforms,
-  supportsDisplayP3Canvas,
+  isIdentityUniforms,
 } from './isp.js';
 
 export const IMAGE_FORMAT_PRESETS = {
@@ -98,9 +98,8 @@ export async function captureSilentPhoto({
   formatPreset = 'jpeg98',
   aspectLabel = '4:3',
   tuning = DEFAULT_COLOR_TUNING,
-  smartEnhance = true,
-  multiFrame = true,
-  wideColor = true,
+  smartEnhance = false,
+  multiFrame = false,
   sceneStats = null,
   ispRenderer = null,
   isDemoMode = false,
@@ -109,16 +108,9 @@ export async function captureSilentPhoto({
   const vw = videoEl.videoWidth || 1440;
   const vh = videoEl.videoHeight || 1920;
   const cropRect = computeCropRect(vw, vh, targetAspect, digitalZoom);
-  const { sw, sh } = cropRect;
+  const { sx, sy, sw, sh } = cropRect;
 
   const preset = IMAGE_FORMAT_PRESETS[formatPreset] || IMAGE_FORMAT_PRESETS.jpeg98;
-  const { canvas: srcCanvas, framesUsed, colorSpace } = await captureDenoisedSource({
-    videoEl,
-    cropRect,
-    multiFrame: Boolean(multiFrame && !isBurst && !isDemoMode),
-    wideColor,
-  });
-
   const filterPreset = getFilterById(filterId);
   const uniforms = computeIspUniforms({
     recipe: filterPreset.recipe,
@@ -128,47 +120,91 @@ export async function captureSilentPhoto({
     sceneStats,
   });
 
+  const useMultiFrame = Boolean(multiFrame && !isBurst && !isDemoMode);
+  const pureIdentity = isIdentityUniforms(uniforms);
+
   let outputCanvas = null;
+  let directCanvas = null;
+  let srcCanvas = null;
   let fallbackCanvas = null;
-  let activeColorSpace = colorSpace;
+  let framesUsed = 1;
 
   try {
-    if (ispRenderer && ispRenderer.canRenderDimensions(sw, sh)) {
-      ispRenderer.setWideColor(wideColor);
+    if (!useMultiFrame && pureIdentity) {
+      // Fastest native pass-through path: zero WebGL upload, zero pixel processing, exact hardware colors
+      directCanvas = document.createElement('canvas');
+      directCanvas.width = sw;
+      directCanvas.height = sh;
+      const ctx = directCanvas.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (mirror) {
+        ctx.translate(sw, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+      outputCanvas = directCanvas;
+    } else if (
+      !useMultiFrame &&
+      ispRenderer &&
+      ispRenderer.canRenderDimensions(vw, vh) &&
+      ispRenderer.canRenderDimensions(sw, sh)
+    ) {
+      // Fast single-frame GPU path: render directly from <video> without intermediate 2D copy
       const ok = ispRenderer.render({
-        source: srcCanvas,
-        srcWidth: sw,
-        srcHeight: sh,
+        source: videoEl,
+        srcWidth: vw,
+        srcHeight: vh,
         outWidth: sw,
         outHeight: sh,
-        cropRect: { sx: 0, sy: 0, sw, sh },
+        cropRect,
         mirror,
         uniforms,
+        skipSharpen: false,
       });
       if (ok) {
         outputCanvas = ispRenderer.canvas;
-        activeColorSpace = ispRenderer.getActiveColorSpace();
       }
     }
 
     if (!outputCanvas) {
-      const useP3 = Boolean(wideColor && supportsDisplayP3Canvas());
-      const ctxOpts = useP3 ? { colorSpace: 'display-p3' } : undefined;
-      fallbackCanvas = document.createElement('canvas');
-      fallbackCanvas.width = sw;
-      fallbackCanvas.height = sh;
-      const ctx = fallbackCanvas.getContext('2d', ctxOpts) || fallbackCanvas.getContext('2d');
-      applyCpuIspToCanvas(
-        ctx,
-        srcCanvas,
-        { sx: 0, sy: 0, sw, sh },
-        sw,
-        sh,
-        mirror,
-        uniforms
-      );
-      outputCanvas = fallbackCanvas;
-      activeColorSpace = useP3 ? 'display-p3' : 'srgb';
+      if (useMultiFrame) {
+        const denoised = await captureDenoisedSource({
+          videoEl,
+          cropRect,
+          multiFrame: true,
+        });
+        srcCanvas = denoised.canvas;
+        framesUsed = denoised.framesUsed;
+
+        if (ispRenderer && ispRenderer.canRenderDimensions(sw, sh)) {
+          const ok = ispRenderer.render({
+            source: srcCanvas,
+            srcWidth: sw,
+            srcHeight: sh,
+            outWidth: sw,
+            outHeight: sh,
+            cropRect: { sx: 0, sy: 0, sw, sh },
+            mirror,
+            uniforms,
+            skipSharpen: false,
+          });
+          if (ok) {
+            outputCanvas = ispRenderer.canvas;
+          }
+        }
+      }
+
+      if (!outputCanvas) {
+        fallbackCanvas = document.createElement('canvas');
+        fallbackCanvas.width = sw;
+        fallbackCanvas.height = sh;
+        const ctx = fallbackCanvas.getContext('2d', { willReadFrequently: !pureIdentity });
+        const source = srcCanvas || videoEl;
+        const srcRect = srcCanvas ? { sx: 0, sy: 0, sw, sh } : cropRect;
+        applyCpuIspToCanvas(ctx, source, srcRect, sw, sh, mirror, uniforms);
+        outputCanvas = fallbackCanvas;
+      }
     }
 
     let blob;
@@ -193,15 +229,21 @@ export async function captureSilentPhoto({
       createdAt,
       filterId,
       aspectRatio: aspectLabel,
-      colorSpace: activeColorSpace,
+      colorSpace: 'srgb',
       enhanced: Boolean(smartEnhance),
       framesUsed,
       blob,
       thumbBlob,
     };
   } finally {
-    srcCanvas.width = 0;
-    srcCanvas.height = 0;
+    if (directCanvas) {
+      directCanvas.width = 0;
+      directCanvas.height = 0;
+    }
+    if (srcCanvas) {
+      srcCanvas.width = 0;
+      srcCanvas.height = 0;
+    }
     if (fallbackCanvas) {
       fallbackCanvas.width = 0;
       fallbackCanvas.height = 0;
@@ -266,8 +308,7 @@ export class VideoRecorderController {
     aspectLabel = '16:9',
     recordAudio = false,
     tuning = DEFAULT_COLOR_TUNING,
-    smartEnhance = true,
-    wideColor = true,
+    smartEnhance = false,
     getSceneStats = null,
     ispRenderer = null,
     onTick,
@@ -286,19 +327,13 @@ export class VideoRecorderController {
     const dw = Math.max(2, Math.floor((sw * scale) / 2) * 2);
     const dh = Math.max(2, Math.floor((sh * scale) / 2) * 2);
 
-    const useP3 = Boolean(wideColor && supportsDisplayP3Canvas());
-    const ctxOpts = useP3 ? { colorSpace: 'display-p3' } : undefined;
     const canvas = document.createElement('canvas');
     canvas.width = dw;
     canvas.height = dh;
     this._canvas = canvas;
-    const ctx = canvas.getContext('2d', ctxOpts) || canvas.getContext('2d');
+    const ctx = canvas.getContext('2d');
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-
-    if (ispRenderer) {
-      ispRenderer.setWideColor(wideColor);
-    }
 
     this._liveParams = {
       targetAspect,
@@ -328,6 +363,7 @@ export class VideoRecorderController {
         smartEnhance: this._liveParams.smartEnhance,
         sceneStats: initialSceneStats,
         renderer: ispRenderer,
+        skipSharpen: true,
       }
     );
     this._thumbBlob = await createThumbnailBlob(canvas, 280);
@@ -357,17 +393,14 @@ export class VideoRecorderController {
           smartEnhance: p.smartEnhance,
           sceneStats,
           renderer: ispRenderer,
+          skipSharpen: true,
         }
       );
       this._rafId = requestAnimationFrame(renderLoop);
     };
 
     const t = this._liveParams.tuning;
-    const hasToneAdjust =
-      t.temperature !== 0 ||
-      t.vibrance !== 0 ||
-      t.tone !== 0 ||
-      t.sharpness !== DEFAULT_COLOR_TUNING.sharpness;
+    const hasToneAdjust = t.temperature !== 0 || t.vibrance !== 0 || t.tone !== 0;
 
     let outputStream;
     const needsCanvasPipeline =
@@ -421,7 +454,7 @@ export class VideoRecorderController {
       height: dh,
       filterId,
       aspectLabel,
-      colorSpace: useP3 ? 'display-p3' : 'srgb',
+      colorSpace: 'srgb',
       enhanced: Boolean(smartEnhance),
       mimeType: this.recorder.mimeType || mimeType || 'video/webm',
     };
@@ -501,7 +534,7 @@ export class VideoRecorderController {
       createdAt,
       filterId: this._meta?.filterId || 'original',
       aspectRatio: this._meta?.aspectLabel || '16:9',
-      colorSpace: this._meta?.colorSpace || 'srgb',
+      colorSpace: 'srgb',
       enhanced: Boolean(this._meta?.enhanced),
       blob,
       thumbBlob: this._thumbBlob,

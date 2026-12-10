@@ -5,7 +5,6 @@ import {
   WebGLIspRenderer,
   applyCpuIspToCanvas,
   computeIspUniforms,
-  supportsDisplayP3Canvas,
 } from './isp.js';
 import {
   initDB,
@@ -34,7 +33,8 @@ const isIOSDevice =
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
 const DEFAULT_PREFS = {
-  resolutionPreset: 'max', // 'max' | 'hd' | 'std'
+  prefsVersion: 2,
+  resolutionPreset: 'max', // 'max' | 'hd' | 'ultra' | 'std'
   formatPreset: 'jpeg98', // 'jpeg98' | 'png' | 'jpeg90'
   mirrorFront: true,
   gridEnabled: false,
@@ -44,9 +44,8 @@ const DEFAULT_PREFS = {
   photoAspect: '4:3', // '4:3' | '16:9' | '1:1'
   timerSec: 0, // 0 | 3 | 10
   filterId: 'original',
-  smartEnhance: true,
-  multiFrame: true,
-  wideColor: true,
+  smartEnhance: false,
+  multiFrame: false,
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -96,21 +95,37 @@ const TONE_PARAM_CONFIGS = {
   },
 };
 
-function loadPrefs() {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return { ...DEFAULT_PREFS };
-    return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
-  } catch {
-    return { ...DEFAULT_PREFS };
-  }
-}
-
 function savePrefs(prefs) {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const parsed = JSON.parse(raw);
+    if ((parsed.prefsVersion || 1) < 2) {
+      const migrated = {
+        ...DEFAULT_PREFS,
+        ...parsed,
+        prefsVersion: 2,
+        smartEnhance: false,
+        multiFrame: false,
+        sharpness: DEFAULT_COLOR_TUNING.sharpness,
+        temperature: 0,
+        vibrance: 0,
+        tone: 0,
+      };
+      savePrefs(migrated);
+      return migrated;
+    }
+    return { ...DEFAULT_PREFS, ...parsed };
+  } catch {
+    return { ...DEFAULT_PREFS };
   }
 }
 
@@ -131,6 +146,7 @@ class QuietCamApp {
     this._reticleTimer = null;
     this._toastTimer = null;
     this._zoomDialHideTimer = null;
+    this._filterPreviewTimer = null;
     this._zoomPresets = [1, 2, 3];
     this._justDraggedZoom = false;
 
@@ -139,6 +155,8 @@ class QuietCamApp {
     this._previewRvfcId = null;
     this._previewWidth = 720;
     this._previewHeight = 960;
+    this._vfCssWidth = 360;
+    this._vfCssHeight = 480;
     this._previewResizeObserver = null;
 
     this._cacheElements();
@@ -146,11 +164,9 @@ class QuietCamApp {
     this.recorder = new VideoRecorderController();
     this.sceneAnalyzer = new SceneAnalyzer();
     this.previewRenderer = new WebGLIspRenderer(this.els.previewCanvas, {
-      wideColor: this.prefs.wideColor,
       preserveDrawingBuffer: false,
     });
     this.captureRenderer = new WebGLIspRenderer(null, {
-      wideColor: this.prefs.wideColor,
       preserveDrawingBuffer: true,
     });
     this.level = new LevelController({
@@ -160,6 +176,7 @@ class QuietCamApp {
     });
     this.gallery = new GalleryController({
       onLibraryChange: (items) => this._updateGalleryThumb(items),
+      onQuickUpdate: (record, count) => this._updateGalleryThumbQuick(record, count),
       onToast: (msg) => this.showToast(msg),
     });
   }
@@ -243,7 +260,6 @@ class QuietCamApp {
       settingFmt: $('setting-format'),
       settingSmartEnhance: $('setting-smart-enhance'),
       settingMultiFrame: $('setting-multi-frame'),
-      settingWideColor: $('setting-wide-color'),
       settingsSensorInfo: $('settings-sensor-info'),
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
@@ -268,6 +284,18 @@ class QuietCamApp {
       tone: this.prefs.tone ?? 0,
       sharpness: this.prefs.sharpness ?? DEFAULT_COLOR_TUNING.sharpness,
     };
+  }
+
+  _needsWebGLPreview() {
+    if (!this.previewRenderer?.ok) return false;
+    return (
+      this.prefs.filterId !== 'original' ||
+      Boolean(this.prefs.smartEnhance) ||
+      Math.abs(this.visualEvOffset) > 0.01 ||
+      (this.prefs.temperature || 0) !== 0 ||
+      (this.prefs.vibrance || 0) !== 0 ||
+      (this.prefs.tone || 0) !== 0
+    );
   }
 
   async init() {
@@ -343,13 +371,17 @@ class QuietCamApp {
     if (typeof ResizeObserver === 'function') {
       this._previewResizeObserver = new ResizeObserver(() => {
         this._syncPreviewCanvasSize();
-        this._renderPreviewFrameOnce();
+        if (this._needsWebGLPreview()) {
+          this._renderPreviewFrameOnce();
+        }
       });
       this._previewResizeObserver.observe(this.els.viewfinder);
     } else {
       window.addEventListener('resize', () => {
         this._syncPreviewCanvasSize();
-        this._renderPreviewFrameOnce();
+        if (this._needsWebGLPreview()) {
+          this._renderPreviewFrameOnce();
+        }
       });
     }
   }
@@ -357,14 +389,17 @@ class QuietCamApp {
   _syncPreviewCanvasSize() {
     const vf = this.els.viewfinder;
     if (!vf) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cssW = Math.max(1, vf.clientWidth || 360);
     const cssH = Math.max(1, vf.clientHeight || 480);
+    this._vfCssWidth = cssW;
+    this._vfCssHeight = cssH;
+
     let pw = Math.round(cssW * dpr);
     let ph = Math.round(cssH * dpr);
     const maxEdge = Math.max(pw, ph);
-    if (maxEdge > 1920) {
-      const s = 1920 / maxEdge;
+    if (maxEdge > 960) {
+      const s = 960 / maxEdge;
       pw = Math.round(pw * s);
       ph = Math.round(ph * s);
     }
@@ -373,7 +408,7 @@ class QuietCamApp {
   }
 
   _startPreviewLoop() {
-    this._stopPreviewLoop();
+    if (this._previewLoopActive) return;
     this._previewLoopActive = true;
     this._syncPreviewCanvasSize();
 
@@ -427,56 +462,61 @@ class QuietCamApp {
     }
   }
 
-  _renderPreviewFrameOnce() {
-    const video = this.els.video;
-    if (!video || video.readyState < 2 || !video.videoWidth) return;
-    if (document.hidden || this.gallery.isOpen()) return;
-
-    if (this.previewRenderer?.ok) {
-      const vw = video.videoWidth;
-      const vh = video.videoHeight;
-      const vfW = this.els.viewfinder.clientWidth || vw;
-      const vfH = this.els.viewfinder.clientHeight || vh;
-      const cropRect = computeCropRect(vw, vh, vfW / vfH, this.camera.getDigitalZoom());
-      const sceneStats = this.sceneAnalyzer.smoothAnalyze(video, {
-        smartEnhance: this.prefs.smartEnhance,
-        locked: this.camera.aeAfLocked,
-      });
-      const preset = getFilterById(this.prefs.filterId);
-      const uniforms = computeIspUniforms({
-        recipe: preset.recipe,
-        evOffset: this.visualEvOffset,
-        tuning: this._getTuning(),
-        smartEnhance: this.prefs.smartEnhance,
-        sceneStats,
-      });
-
-      const ok = this.previewRenderer.render({
-        source: video,
-        srcWidth: vw,
-        srcHeight: vh,
-        outWidth: this._previewWidth || vfW,
-        outHeight: this._previewHeight || vfH,
-        cropRect,
-        mirror: this.camera.facingMode === 'user' && this.prefs.mirrorFront,
-        uniforms,
-      });
-
-      if (ok) {
-        this.els.viewfinder.classList.add('is-webgl-active');
-        this.els.video.style.transform = 'none';
-        this.els.video.style.filter = 'none';
-        return;
-      }
-    }
-
+  _applyZeroCopyVideoStyles() {
     this.els.viewfinder.classList.remove('is-webgl-active');
     const mirror = this.camera.facingMode === 'user' && this.prefs.mirrorFront;
     const dz = this.camera.getDigitalZoom();
     const scaleX = mirror ? -dz : dz;
     this.els.video.style.transform = `scale(${scaleX.toFixed(4)}, ${dz.toFixed(4)})`;
-    this.els.video.style.filter =
-      buildCssFilter(this.prefs.filterId, this.visualEvOffset, this._getTuning()) || 'none';
+    this.els.video.style.filter = this.previewRenderer?.ok
+      ? 'none'
+      : buildCssFilter(this.prefs.filterId, this.visualEvOffset, this._getTuning()) || 'none';
+  }
+
+  _renderPreviewFrameOnce() {
+    const video = this.els.video;
+    if (!this._needsWebGLPreview()) {
+      this._applyZeroCopyVideoStyles();
+      return;
+    }
+
+    if (!video || video.readyState < 2 || !video.videoWidth) return;
+    if (document.hidden || this.gallery.isOpen()) return;
+
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const vfW = this._vfCssWidth || vw;
+    const vfH = this._vfCssHeight || vh;
+    const cropRect = computeCropRect(vw, vh, vfW / vfH, this.camera.getDigitalZoom());
+    const preset = getFilterById(this.prefs.filterId);
+    const uniforms = computeIspUniforms({
+      recipe: preset.recipe,
+      evOffset: this.visualEvOffset,
+      tuning: this._getTuning(),
+      smartEnhance: this.prefs.smartEnhance,
+      sceneStats: null,
+    });
+
+    const ok = this.previewRenderer.render({
+      source: video,
+      srcWidth: vw,
+      srcHeight: vh,
+      outWidth: this._previewWidth || vfW,
+      outHeight: this._previewHeight || vfH,
+      cropRect,
+      mirror: this.camera.facingMode === 'user' && this.prefs.mirrorFront,
+      uniforms,
+      skipSharpen: true,
+    });
+
+    if (ok) {
+      this.els.viewfinder.classList.add('is-webgl-active');
+      this.els.video.style.transform = 'none';
+      this.els.video.style.filter = 'none';
+      return;
+    }
+
+    this._applyZeroCopyVideoStyles();
   }
 
   async launchCamera({ demo = false } = {}) {
@@ -493,16 +533,19 @@ class QuietCamApp {
       this._updateSilentPill(info.isDemoMode);
       this._updateFlashUI();
       this._rebuildZoomPills();
-      this._startPreviewLoop();
       this._applyPreviewVisuals();
-      this._updateFilterPreviews();
+      if (this.trayOpen) {
+        this._updateFilterPreviews();
+      }
       this._updateSensorInfo();
 
       this.els.video.addEventListener(
         'loadeddata',
         () => {
-          this._renderPreviewFrameOnce();
-          this._updateFilterPreviews();
+          this._applyPreviewVisuals();
+          if (this.trayOpen) {
+            this._updateFilterPreviews();
+          }
           this._updateSensorInfo();
         },
         { once: true }
@@ -544,13 +587,12 @@ class QuietCamApp {
   _updateSensorInfo() {
     if (!this.els.settingsSensorInfo) return;
     const d = this.camera.getDiagnostics();
-    const colorLabel =
-      this.prefs.wideColor &&
-      (this.previewRenderer?.getActiveColorSpace() === 'display-p3' || supportsDisplayP3Canvas())
-        ? 'P3'
-        : 'sRGB';
-    const engineLabel = this.previewRenderer?.ok ? 'WebGL ISP' : 'CPU ISP';
-    this.els.settingsSensorInfo.textContent = `${d.width}×${d.height} · ${d.frameRate}fps · ${colorLabel} · ${engineLabel}`;
+    const engineLabel = this._needsWebGLPreview()
+      ? 'WebGL ISP'
+      : this.previewRenderer?.ok
+      ? 'ネイティブ高速'
+      : '標準';
+    this.els.settingsSensorInfo.textContent = `${d.width}×${d.height} · ${d.frameRate}fps · ${engineLabel}`;
   }
 
   _updateLensSelector(rearCameras) {
@@ -585,8 +627,8 @@ class QuietCamApp {
       swatch.style.filter = filter.css || 'none';
 
       const canvas = document.createElement('canvas');
-      canvas.width = 64;
-      canvas.height = 64;
+      canvas.width = 48;
+      canvas.height = 48;
       swatch.appendChild(canvas);
 
       const label = document.createElement('span');
@@ -617,6 +659,17 @@ class QuietCamApp {
     });
   }
 
+  _scheduleFilterPreviews() {
+    if (!this.trayOpen) return;
+    if (this._filterPreviewTimer) clearTimeout(this._filterPreviewTimer);
+    this._filterPreviewTimer = setTimeout(() => {
+      this._filterPreviewTimer = null;
+      if (this.trayOpen) {
+        this._updateFilterPreviews();
+      }
+    }, 160);
+  }
+
   _updateFilterPreviews() {
     if (!this.els.video || this.els.video.readyState < 2 || !this.els.video.videoWidth) return;
     const vw = this.els.video.videoWidth;
@@ -624,10 +677,6 @@ class QuietCamApp {
     const side = Math.min(vw, vh);
     const sx = Math.round((vw - side) / 2);
     const sy = Math.round((vh - side) / 2);
-    const sceneStats = this.sceneAnalyzer.analyzeImmediate(this.els.video, {
-      smartEnhance: this.prefs.smartEnhance,
-      locked: this.camera.aeAfLocked,
-    });
     const tuning = this._getTuning();
 
     this.els.filterStrip.querySelectorAll('.filter-chip').forEach((chip) => {
@@ -643,7 +692,7 @@ class QuietCamApp {
         evOffset: this.visualEvOffset,
         tuning,
         smartEnhance: this.prefs.smartEnhance,
-        sceneStats,
+        sceneStats: null,
       });
 
       if (swatch) swatch.style.filter = 'none';
@@ -733,7 +782,7 @@ class QuietCamApp {
     // Zoom pill buttons + drag dial
     this._bindZoomInteractions();
 
-    // Viewfinder gestures (tap to focus, vertical EV drag, long press AE/AF lock, pinch zoom, mode swipe)
+    // Viewfinder gestures
     this._bindViewfinderGestures();
 
     // Mode strip buttons
@@ -781,15 +830,6 @@ class QuietCamApp {
     this.els.settingMultiFrame.addEventListener('change', (e) => {
       this.prefs.multiFrame = e.target.checked;
       savePrefs(this.prefs);
-    });
-
-    this.els.settingWideColor.addEventListener('change', (e) => {
-      this.prefs.wideColor = e.target.checked;
-      savePrefs(this.prefs);
-      this.previewRenderer?.setWideColor(this.prefs.wideColor);
-      this.captureRenderer?.setWideColor(this.prefs.wideColor);
-      this._applyPreviewVisuals();
-      this._updateSensorInfo();
     });
 
     this.els.settingMirror.addEventListener('change', (e) => {
@@ -849,7 +889,7 @@ class QuietCamApp {
 
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
-        this._renderPreviewFrameOnce();
+        this._applyPreviewVisuals();
       }
     });
 
@@ -899,9 +939,7 @@ class QuietCamApp {
       savePrefs(this.prefs);
       this._syncToneDeckUI();
       this._applyPreviewVisuals();
-      if (this.trayOpen) {
-        this._updateFilterPreviews();
-      }
+      this._scheduleFilterPreviews();
       if (this.recorder.isRecording()) {
         this.recorder.updateLiveParams({ tuning: this._getTuning() });
       }
@@ -917,9 +955,7 @@ class QuietCamApp {
     await this._setExposure(0);
     this._syncToneDeckUI();
     this._applyPreviewVisuals();
-    if (this.trayOpen) {
-      this._updateFilterPreviews();
-    }
+    this._scheduleFilterPreviews();
     if (this.recorder.isRecording()) {
       this.recorder.updateLiveParams({
         evOffset: this.visualEvOffset,
@@ -959,7 +995,7 @@ class QuietCamApp {
   _toggleSmartEnhance() {
     const next = !this.prefs.smartEnhance;
     this._setSmartEnhance(next);
-    this.showToast(next ? 'スマートHDR / 自動色補正：オン' : 'スマートHDR / 自動色補正：オフ');
+    this.showToast(next ? 'スマートHDR補正：オン' : 'スマートHDR補正：オフ（標準）');
   }
 
   _setSmartEnhance(enabled) {
@@ -968,16 +1004,14 @@ class QuietCamApp {
     this._syncSettingsUI();
     this._syncTrayButtons();
     this._applyPreviewVisuals();
-    if (this.trayOpen) {
-      this._updateFilterPreviews();
-    }
+    this._scheduleFilterPreviews();
+    this._updateSensorInfo();
     if (this.recorder.isRecording()) {
       this.recorder.updateLiveParams({ smartEnhance: this.prefs.smartEnhance });
     }
   }
 
   _bindZoomInteractions() {
-    // Drag horizontally across zoom pills to open Apple curved zoom dial ruler
     let dragStartX = 0;
     let dragStartZoom = 1.0;
     let draggingDial = false;
@@ -1001,7 +1035,6 @@ class QuietCamApp {
         if (draggingDial) {
           this._showZoomArcDial();
           const minZ = this.camera.getMinZoom();
-          // Dragging left increases zoom, dragging right decreases (Apple dial feel)
           const nextZoom = Math.max(minZ, Math.min(8.0, dragStartZoom - dx * 0.025));
           await this._setZoom(nextZoom);
         }
@@ -1168,7 +1201,6 @@ class QuietCamApp {
           clearTimeout(longPressTimer);
         }
 
-        // If reticle is already visible and vertical drag occurs, smoothly adjust Apple Sun EV slider!
         if (
           this.els.focusReticle.classList.contains('is-visible') &&
           Math.abs(dy) > 14 &&
@@ -1229,7 +1261,7 @@ class QuietCamApp {
     this.els.focusReticle.style.left = `${x}px`;
     this.els.focusReticle.style.top = `${y}px`;
     this.els.focusReticle.classList.remove('is-visible', 'is-pulse');
-    void this.els.focusReticle.offsetWidth; // trigger animation restart
+    void this.els.focusReticle.offsetWidth;
     this.els.focusReticle.classList.add('is-visible', 'is-pulse');
     this.els.focusReticle.classList.toggle('is-locked', locked);
     this._syncSunThumbPosition();
@@ -1258,9 +1290,7 @@ class QuietCamApp {
     this._syncSunThumbPosition();
     this._syncToneDeckUI();
     this._applyPreviewVisuals();
-    if (this.trayOpen) {
-      this._updateFilterPreviews();
-    }
+    this._scheduleFilterPreviews();
     if (this.recorder.isRecording()) {
       this.recorder.updateLiveParams({ evOffset: this.visualEvOffset });
     }
@@ -1387,10 +1417,12 @@ class QuietCamApp {
           ? this.els.viewfinder.clientWidth / this.els.viewfinder.clientHeight
           : aspectCfg.ratio;
 
-      const sceneStats = this.sceneAnalyzer.analyzeImmediate(this.els.video, {
-        smartEnhance: this.prefs.smartEnhance,
-        locked: this.camera.aeAfLocked,
-      });
+      const sceneStats = this.prefs.smartEnhance
+        ? this.sceneAnalyzer.analyzeImmediate(this.els.video, {
+            smartEnhance: true,
+            locked: this.camera.aeAfLocked,
+          })
+        : null;
 
       const record = await captureSilentPhoto({
         videoEl: this.els.video,
@@ -1404,7 +1436,6 @@ class QuietCamApp {
         tuning: this._getTuning(),
         smartEnhance: this.prefs.smartEnhance,
         multiFrame: this.prefs.multiFrame,
-        wideColor: this.prefs.wideColor,
         sceneStats,
         ispRenderer: this.captureRenderer,
         isDemoMode: this.camera.isDemoMode,
@@ -1419,7 +1450,7 @@ class QuietCamApp {
       if (this.prefs.autoDownload) {
         downloadMediaItem(record);
       }
-      await this.gallery.refresh();
+      await this.gallery.notifyItemAdded(record);
     } catch (err) {
       this.els.screenFlash.classList.remove('is-active');
       this.showToast(err?.message || '撮影に失敗しました');
@@ -1488,7 +1519,7 @@ class QuietCamApp {
           if (this.prefs.autoDownload) {
             downloadMediaItem(record);
           }
-          await this.gallery.refresh();
+          await this.gallery.notifyItemAdded(record);
           this.showToast(`無音ビデオを保存しました (${formatDuration(record.durationMs)})`);
         }
       } finally {
@@ -1516,12 +1547,7 @@ class QuietCamApp {
         recordAudio: this.prefs.videoAudio,
         tuning: this._getTuning(),
         smartEnhance: this.prefs.smartEnhance,
-        wideColor: this.prefs.wideColor,
-        getSceneStats: () =>
-          this.sceneAnalyzer.smoothAnalyze(this.els.video, {
-            smartEnhance: this.prefs.smartEnhance,
-            locked: this.camera.aeAfLocked,
-          }),
+        getSceneStats: null,
         ispRenderer: this.captureRenderer,
         onTick: (ms) => {
           this.els.recTimerText.textContent = formatDuration(ms);
@@ -1559,7 +1585,9 @@ class QuietCamApp {
     this._syncTrayButtons();
     requestAnimationFrame(() => {
       this._syncPreviewCanvasSize();
-      this._renderPreviewFrameOnce();
+      if (this._needsWebGLPreview()) {
+        this._renderPreviewFrameOnce();
+      }
     });
   }
 
@@ -1604,6 +1632,8 @@ class QuietCamApp {
       this.prefs.formatPreset = 'jpeg98';
       this.prefs.resolutionPreset = 'max';
     } else if (this.prefs.resolutionPreset === 'max') {
+      this.prefs.resolutionPreset = 'ultra';
+    } else if (this.prefs.resolutionPreset === 'ultra') {
       this.prefs.resolutionPreset = 'hd';
     } else {
       this.prefs.formatPreset = 'png';
@@ -1617,14 +1647,20 @@ class QuietCamApp {
 
   _updateQualityBadge() {
     const fmt = IMAGE_FORMAT_PRESETS[this.prefs.formatPreset] || IMAGE_FORMAT_PRESETS.jpeg98;
+    const resPreset = this.prefs.resolutionPreset;
     const resLabel =
-      this.prefs.resolutionPreset === 'max'
+      resPreset === 'ultra'
         ? '4K'
-        : this.prefs.resolutionPreset === 'hd'
+        : resPreset === 'max'
+        ? 'HQ'
+        : resPreset === 'hd'
         ? 'HD'
         : 'SD';
     this.els.qualityBadgeBtn.textContent = fmt.id === 'png' ? 'PNG' : resLabel;
-    this.els.qualityBadgeBtn.classList.toggle('is-active', fmt.id === 'png' || resLabel === '4K');
+    this.els.qualityBadgeBtn.classList.toggle(
+      'is-active',
+      fmt.id === 'png' || resPreset === 'ultra' || resPreset === 'max'
+    );
   }
 
   _cycleAspectRatio() {
@@ -1639,7 +1675,9 @@ class QuietCamApp {
     this._syncTrayButtons();
     requestAnimationFrame(() => {
       this._syncPreviewCanvasSize();
-      this._renderPreviewFrameOnce();
+      if (this._needsWebGLPreview()) {
+        this._renderPreviewFrameOnce();
+      }
     });
   }
 
@@ -1687,7 +1725,9 @@ class QuietCamApp {
     }
     setTimeout(() => {
       this._syncPreviewCanvasSize();
-      this._renderPreviewFrameOnce();
+      if (this._needsWebGLPreview()) {
+        this._renderPreviewFrameOnce();
+      }
     }, 180);
   }
 
@@ -1717,39 +1757,48 @@ class QuietCamApp {
   }
 
   _applyPreviewVisuals() {
-    this._renderPreviewFrameOnce();
-    if (!this.previewRenderer?.ok) {
-      const mirror = this.camera.facingMode === 'user' && this.prefs.mirrorFront;
-      const dz = this.camera.getDigitalZoom();
-      const scaleX = mirror ? -dz : dz;
-      this.els.video.style.transform = `scale(${scaleX.toFixed(4)}, ${dz.toFixed(4)})`;
-      this.els.video.style.filter =
-        buildCssFilter(this.prefs.filterId, this.visualEvOffset, this._getTuning()) || 'none';
+    if (this._needsWebGLPreview()) {
+      if (this.camera.getStream() && !this._previewLoopActive) {
+        this._startPreviewLoop();
+      }
+      this._renderPreviewFrameOnce();
+    } else {
+      if (this._previewLoopActive) {
+        this._stopPreviewLoop();
+      }
+      this._applyZeroCopyVideoStyles();
     }
   }
 
-  _updateGalleryThumb(items) {
+  _updateGalleryThumbQuick(record, count) {
     if (this._lastThumbUrl) {
       URL.revokeObjectURL(this._lastThumbUrl);
       this._lastThumbUrl = null;
     }
 
-    if (!items || items.length === 0) {
+    if (!record || count <= 0) {
       this.els.galleryThumbImg.hidden = true;
       this.els.galleryThumbImg.removeAttribute('src');
       this.els.galleryCountBadge.hidden = true;
       return;
     }
 
-    const latest = items[0];
-    const thumb = latest.thumbBlob || (latest.type === 'photo' ? latest.blob : null);
+    const thumb = record.thumbBlob || (record.type === 'photo' ? record.blob : null);
     if (thumb) {
       this._lastThumbUrl = URL.createObjectURL(thumb);
       this.els.galleryThumbImg.src = this._lastThumbUrl;
       this.els.galleryThumbImg.hidden = false;
     }
-    this.els.galleryCountBadge.textContent = items.length > 99 ? '99+' : String(items.length);
+    this.els.galleryCountBadge.textContent = count > 99 ? '99+' : String(count);
     this.els.galleryCountBadge.hidden = false;
+  }
+
+  _updateGalleryThumb(items) {
+    if (!items || items.length === 0) {
+      this._updateGalleryThumbQuick(null, 0);
+      return;
+    }
+    this._updateGalleryThumbQuick(items[0], items.length);
   }
 
   async openSettings() {
@@ -1770,7 +1819,6 @@ class QuietCamApp {
     this.els.settingFmt.value = this.prefs.formatPreset;
     this.els.settingSmartEnhance.checked = Boolean(this.prefs.smartEnhance);
     this.els.settingMultiFrame.checked = Boolean(this.prefs.multiFrame);
-    this.els.settingWideColor.checked = Boolean(this.prefs.wideColor);
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);
     this.els.settingLevel.checked = Boolean(this.prefs.levelEnabled);
