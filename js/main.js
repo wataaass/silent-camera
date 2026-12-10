@@ -32,6 +32,35 @@ const isIOSDevice =
   (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
+function syncAppViewportHeight() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.innerWidth >= 601) {
+    document.documentElement.style.removeProperty('--app-height');
+    return;
+  }
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+  let h = window.visualViewport?.height || window.innerHeight || 0;
+  if (isIOSDevice && isStandalone) {
+    const portrait = window.innerHeight >= window.innerWidth;
+    const screenH = portrait
+      ? Math.max(window.screen.height, window.screen.width)
+      : Math.min(window.screen.height, window.screen.width);
+    if (screenH > h) h = screenH;
+  }
+  if (h > 0) {
+    document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
+  }
+}
+
+syncAppViewportHeight();
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', syncAppViewportHeight);
+  window.addEventListener('orientationchange', () => setTimeout(syncAppViewportHeight, 120));
+  window.visualViewport?.addEventListener('resize', syncAppViewportHeight);
+}
+
 const DEFAULT_PREFS = {
   prefsVersion: 2,
   resolutionPreset: 'max', // 'max' | 'hd' | 'ultra' | 'std'
@@ -245,10 +274,8 @@ class QuietCamApp {
 
       // Bottom deck
       deckAspectBtn: $('deck-aspect-btn'),
-      deckTimerBtn: $('deck-timer-btn'),
-      deckGridBtn: $('deck-grid-btn'),
-      deckHdrBtn: $('deck-hdr-btn'),
-      deckStyleBtn: $('deck-style-btn'),
+      deckAspectLabel: $('deck-aspect-label'),
+      deckToolsBtn: $('deck-tools-btn'),
       modeStrip: $('mode-strip'),
       galleryThumbBtn: $('gallery-thumb-btn'),
       galleryThumbImg: $('gallery-thumb-img'),
@@ -764,12 +791,9 @@ class QuietCamApp {
     this.els.trayLevelBtn.addEventListener('click', () => this._toggleLevel());
     this.els.trayMicBtn.addEventListener('click', () => this._toggleVideoAudio());
 
-    // Deck quick-action bar
+    // Deck aspect & tools buttons
     this.els.deckAspectBtn.addEventListener('click', () => this._cycleAspectRatio());
-    this.els.deckTimerBtn.addEventListener('click', () => this._cycleTimer());
-    this.els.deckGridBtn.addEventListener('click', () => this._toggleGrid());
-    this.els.deckHdrBtn.addEventListener('click', () => this._toggleSmartEnhance());
-    this.els.deckStyleBtn.addEventListener('click', () => this.toggleTray());
+    this.els.deckToolsBtn.addEventListener('click', () => this.toggleTray());
 
     // Tone & Color tuning deck
     document.querySelectorAll('.tone-tab-btn').forEach((tab) => {
@@ -1588,7 +1612,11 @@ class QuietCamApp {
     this.mode = nextMode;
 
     this.els.modeStrip.querySelectorAll('.mode-btn').forEach((btn) => {
-      btn.classList.toggle('is-active', btn.dataset.mode === nextMode);
+      const isActive = btn.dataset.mode === nextMode;
+      btn.classList.toggle('is-active', isActive);
+      if (isActive) {
+        btn.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+      }
     });
 
     this.els.shutterBtn.dataset.mode = nextMode;
@@ -1738,6 +1766,7 @@ class QuietCamApp {
       this._updateFilterPreviews();
       this._syncToneDeckUI();
     }
+    this._syncTrayButtons();
     setTimeout(() => {
       this._syncPreviewCanvasSize();
       if (this._needsWebGLPreview()) {
@@ -1770,35 +1799,29 @@ class QuietCamApp {
       ? 'マイクオン'
       : '無音録画';
 
-    // Sync compact deck quick-action bar
+    // Sync 2-row iOS 26 deck controls
+    if (this.els.deckAspectLabel) {
+      this.els.deckAspectLabel.textContent = asp;
+    }
     if (this.els.deckAspectBtn) {
-      this.els.deckAspectBtn.querySelector('.deck-quick-label').textContent = asp;
       this.els.deckAspectBtn.classList.toggle('is-active', asp !== '4:3');
     }
-    if (this.els.deckTimerBtn) {
-      this.els.deckTimerBtn.querySelector('.deck-quick-label').textContent =
-        this.prefs.timerSec ? `${this.prefs.timerSec}秒` : 'タイマー';
-      this.els.deckTimerBtn.classList.toggle('is-active', this.prefs.timerSec > 0);
-    }
-    if (this.els.deckGridBtn) {
-      this.els.deckGridBtn.classList.toggle('is-active', this.prefs.gridEnabled);
-    }
-    if (this.els.deckHdrBtn) {
-      this.els.deckHdrBtn.classList.toggle('is-active', Boolean(this.prefs.smartEnhance));
-    }
-    if (this.els.deckStyleBtn) {
-      const styleFilter = getFilterById(this.prefs.filterId);
+    if (this.els.deckToolsBtn) {
       const hasToneMod =
         Math.abs(this.camera?.evOffset || 0) > 0.05 ||
         (this.prefs.temperature || 0) !== 0 ||
         (this.prefs.vibrance || 0) !== 0 ||
         (this.prefs.tone || 0) !== 0;
-      const styleLabel =
-        this.prefs.filterId !== 'original' ? styleFilter.name : hasToneMod ? '色調整' : styleFilter.name;
-      this.els.deckStyleBtn.querySelector('.deck-quick-label').textContent = styleLabel;
-      this.els.deckStyleBtn.classList.toggle(
+      this.els.deckToolsBtn.classList.toggle(
         'is-active',
-        this.prefs.filterId !== 'original' || hasToneMod
+        Boolean(
+          this.trayOpen ||
+            this.prefs.filterId !== 'original' ||
+            this.prefs.smartEnhance ||
+            this.prefs.timerSec > 0 ||
+            this.prefs.gridEnabled ||
+            hasToneMod
+        )
       );
     }
   }
