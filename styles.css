@@ -14,14 +14,9 @@
   --ios-green: #34c759;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
+  --top-clearance: var(--safe-top);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --app-height: 100dvh;
-}
-
-@media (display-mode: standalone) {
-  :root {
-    --app-height: 100vh;
-  }
 }
 
 *,
@@ -130,14 +125,16 @@ body {
 
 /* Top Bar */
 .top-bar {
-  position: relative;
+  position: sticky;
+  top: 0;
+  width: 100%;
   z-index: 30;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(var(--safe-top) + 4px) 14px 6px;
-  min-height: calc(46px + var(--safe-top));
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.7) 100%);
+  padding: calc(var(--top-clearance) + 4px) 14px 6px;
+  min-height: calc(44px + var(--top-clearance));
+  background-color: #000000;
   flex-shrink: 0;
 }
 
@@ -156,11 +153,9 @@ body {
 .icon-circle-btn,
 .icon-pill-btn {
   appearance: none;
-  border: 0.5px solid var(--glass-border);
-  background: var(--glass-bg);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  color: var(--text-primary);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(36, 36, 40, 0.96);
+  color: #ffffff;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -191,7 +186,7 @@ body {
 }
 
 .icon-pill-btn[data-flash="off"] .flash-slash {
-  opacity: 0.85;
+  opacity: 1;
 }
 
 .icon-pill-btn:not([data-flash="off"]) .flash-slash {
@@ -210,20 +205,20 @@ body {
 }
 
 .silent-pill {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: var(--text-secondary);
-  padding: 4px 8px;
+  color: rgba(255, 255, 255, 0.92);
+  padding: 5px 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  background: rgba(36, 36, 40, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   white-space: nowrap;
 }
 
 .silent-pill.is-demo {
   color: var(--accent-yellow);
-  border-color: rgba(255, 214, 10, 0.35);
+  border-color: rgba(255, 214, 10, 0.48);
 }
 
 .chevron-btn {
@@ -231,9 +226,9 @@ body {
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  border: 0.5px solid var(--glass-border);
-  background: var(--glass-bg);
-  color: var(--text-primary);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(36, 36, 40, 0.96);
+  color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -263,9 +258,9 @@ body {
   min-width: 40px;
   padding: 0 9px;
   border-radius: 999px;
-  border: 0.5px solid var(--glass-border);
-  background: var(--glass-bg);
-  color: var(--text-secondary);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(36, 36, 40, 0.96);
+  color: #ffffff;
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 700;
@@ -277,13 +272,14 @@ body {
 
 .quality-badge-btn.is-active {
   color: var(--accent-yellow);
-  border-color: rgba(255, 214, 10, 0.45);
+  background: rgba(255, 214, 10, 0.18);
+  border-color: rgba(255, 214, 10, 0.55);
 }
 
 .rec-timer-pill {
   position: absolute;
   left: 50%;
-  top: calc(var(--safe-top) + 10px);
+  top: calc(var(--top-clearance) + 4px);
   transform: translateX(-50%) scale(0.92);
   height: 34px;
   padding: 0 14px;
@@ -1037,10 +1033,10 @@ body {
 .camera-deck {
   flex-shrink: 0;
   background: #000000;
-  padding: 14px 20px calc(max(var(--safe-bottom), 14px) + 6px);
+  padding: 10px 20px calc(max(var(--safe-bottom), 14px) + 2px);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 15px;
   z-index: 25;
 }
 
@@ -1380,7 +1376,7 @@ body {
 /* Toast */
 .toast-banner {
   position: absolute;
-  top: calc(var(--safe-top) + 64px);
+  top: calc(var(--top-clearance) + 56px);
   left: 50%;
   transform: translateX(-50%) translateY(-10px);
   max-width: calc(100% - 36px);
@@ -1668,7 +1664,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(var(--safe-top) + 12px) 16px 12px;
+  padding: calc(var(--top-clearance) + 10px) 16px 12px;
   border-bottom: 0.5px solid rgba(255, 255, 255, 0.1);
   background: rgba(18, 18, 20, 0.9);
   backdrop-filter: blur(20px);
@@ -1856,7 +1852,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(var(--safe-top) + 10px) 16px 10px;
+  padding: calc(var(--top-clearance) + 8px) 16px 10px;
   background: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);

@@ -32,30 +32,65 @@ const isIOSDevice =
   (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
+let safeTopProbeEl = null;
+
+function measureSafeAreaTop() {
+  if (typeof document === 'undefined' || !document.body) return 0;
+  if (!safeTopProbeEl) {
+    safeTopProbeEl = document.createElement('div');
+    safeTopProbeEl.setAttribute('aria-hidden', 'true');
+    safeTopProbeEl.style.cssText =
+      'position:fixed;top:0;left:0;width:0;height:0;padding-top:env(safe-area-inset-top, 0px);visibility:hidden;pointer-events:none;';
+    document.body.appendChild(safeTopProbeEl);
+  }
+  const val = parseFloat(window.getComputedStyle(safeTopProbeEl).paddingTop);
+  return Number.isFinite(val) ? val : 0;
+}
+
 function syncAppViewportHeight() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const rootStyle = document.documentElement.style;
   if (window.innerWidth >= 601) {
-    document.documentElement.style.removeProperty('--app-height');
+    rootStyle.removeProperty('--app-height');
+    rootStyle.removeProperty('--top-clearance');
     return;
   }
   const isStandalone =
     window.matchMedia?.('(display-mode: standalone)').matches ||
     window.navigator.standalone === true;
-  let h = window.visualViewport?.height || window.innerHeight || 0;
+  const rawH = window.visualViewport?.height || window.innerHeight || 0;
+  let h = rawH;
   if (isIOSDevice && isStandalone) {
     const portrait = window.innerHeight >= window.innerWidth;
     const screenH = portrait
       ? Math.max(window.screen.height, window.screen.width)
       : Math.min(window.screen.height, window.screen.width);
-    if (screenH > h) h = screenH;
+    const safeTop = measureSafeAreaTop();
+    if (safeTop >= 30) {
+      if (screenH > h) h = screenH;
+      rootStyle.setProperty('--top-clearance', `${Math.round(safeTop + 40)}px`);
+    } else if (safeTop > 0) {
+      if (screenH > h) h = screenH;
+      rootStyle.setProperty('--top-clearance', `${Math.round(safeTop + 8)}px`);
+    } else if (portrait && rawH >= screenH - 10 && screenH >= 800) {
+      if (screenH > h) h = screenH;
+      rootStyle.setProperty('--top-clearance', '100px');
+    } else {
+      rootStyle.setProperty('--top-clearance', '0px');
+    }
+  } else {
+    rootStyle.removeProperty('--top-clearance');
   }
   if (h > 0) {
-    document.documentElement.style.setProperty('--app-height', `${Math.round(h)}px`);
+    rootStyle.setProperty('--app-height', `${Math.round(h)}px`);
   }
 }
 
 syncAppViewportHeight();
 if (typeof window !== 'undefined') {
+  window.requestAnimationFrame?.(syncAppViewportHeight);
+  window.addEventListener('load', syncAppViewportHeight);
+  window.addEventListener('pageshow', syncAppViewportHeight);
   window.addEventListener('resize', syncAppViewportHeight);
   window.addEventListener('orientationchange', () => setTimeout(syncAppViewportHeight, 120));
   window.visualViewport?.addEventListener('resize', syncAppViewportHeight);
