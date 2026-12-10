@@ -27,6 +27,9 @@ import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
+const ZOOM_MAX = 8.0;
+const ZOOM_TICK_STEP = 0.25;
+const ZOOM_TICK_PITCH_PX = 7;
 
 const isIOSDevice =
   typeof navigator !== 'undefined' &&
@@ -872,12 +875,26 @@ class QuietCamApp {
   }
 
   _buildZoomArcTicks() {
+    const minZ = Math.round((this.camera?.getMinZoom?.() || 1.0) * 100) / 100;
     this.els.zoomArcTicks.innerHTML = '';
-    const totalTicks = 36;
-    for (let i = 0; i <= totalTicks; i++) {
+
+    const addTick = (z, isMajor) => {
+      const xPx = ((z - minZ) / ZOOM_TICK_STEP) * ZOOM_TICK_PITCH_PX;
       const tick = document.createElement('span');
-      tick.className = i % 5 === 0 ? 'zoom-tick is-major' : 'zoom-tick';
+      tick.className = isMajor ? 'zoom-tick is-major' : 'zoom-tick';
+      tick.style.left = `${xPx.toFixed(2)}px`;
+      tick.dataset.zoom = z.toFixed(2);
       this.els.zoomArcTicks.appendChild(tick);
+    };
+
+    addTick(minZ, true);
+    const startStep = Math.ceil((minZ + 0.001) / ZOOM_TICK_STEP);
+    const endStep = Math.round(ZOOM_MAX / ZOOM_TICK_STEP);
+    for (let step = startStep; step <= endStep; step++) {
+      const z = step * ZOOM_TICK_STEP;
+      if (z - minZ < 0.12) continue;
+      const isMajor = Math.abs(z - Math.round(z)) < 0.01 || Math.abs(z - ZOOM_MAX) < 0.01;
+      addTick(z, isMajor);
     }
   }
 
@@ -897,6 +914,7 @@ class QuietCamApp {
       });
       this.els.zoomPillRow.appendChild(btn);
     });
+    this._buildZoomArcTicks();
     this._updateZoomUI(this.camera.zoom);
   }
 
@@ -1209,7 +1227,10 @@ class QuietCamApp {
         if (draggingDial) {
           this._showZoomArcDial();
           const minZ = this.camera.getMinZoom();
-          const nextZoom = Math.max(minZ, Math.min(8.0, dragStartZoom - dx * 0.025));
+          const nextZoom = Math.max(
+            minZ,
+            Math.min(ZOOM_MAX, dragStartZoom - dx * (ZOOM_TICK_STEP / ZOOM_TICK_PITCH_PX))
+          );
           await this._setZoom(nextZoom);
         }
       };
@@ -1267,10 +1288,10 @@ class QuietCamApp {
     const rounded = Math.round(zoom * 10) / 10;
     this.els.zoomArcValue.textContent = `${rounded.toFixed(1)}×`;
 
-    const minZ = this.camera.getMinZoom();
-    const progress = (zoom - minZ) / Math.max(0.1, 8.0 - minZ);
-    const shiftPx = (0.5 - progress) * 160;
-    this.els.zoomArcTicks.style.transform = `translateX(${shiftPx.toFixed(1)}px)`;
+    const minZ = Math.round((this.camera.getMinZoom() || 1.0) * 100) / 100;
+    const clamped = Math.max(minZ, Math.min(ZOOM_MAX, Number(zoom) || minZ));
+    const xPx = ((clamped - minZ) / ZOOM_TICK_STEP) * ZOOM_TICK_PITCH_PX;
+    this.els.zoomArcTicks.style.transform = `translateX(${(-xPx).toFixed(2)}px)`;
 
     const pills = Array.from(this.els.zoomPillRow.querySelectorAll('.zoom-pill'));
     const presets = this._zoomPresets;

@@ -715,19 +715,21 @@ body {
 }
 
 .zoom-arc-ticks {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 5px;
-  height: 100%;
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 0;
   will-change: transform;
 }
 
 .zoom-tick {
+  position: absolute;
+  bottom: 0;
   width: 1px;
   height: 7px;
+  transform: translateX(-50%);
   background: rgba(255, 255, 255, 0.42);
-  flex-shrink: 0;
 }
 
 .zoom-tick.is-major {
