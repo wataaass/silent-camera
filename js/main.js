@@ -244,6 +244,11 @@ class QuietCamApp {
       filterStrip: $('filter-strip'),
 
       // Bottom deck
+      deckAspectBtn: $('deck-aspect-btn'),
+      deckTimerBtn: $('deck-timer-btn'),
+      deckGridBtn: $('deck-grid-btn'),
+      deckHdrBtn: $('deck-hdr-btn'),
+      deckStyleBtn: $('deck-style-btn'),
       modeStrip: $('mode-strip'),
       galleryThumbBtn: $('gallery-thumb-btn'),
       galleryThumbImg: $('gallery-thumb-img'),
@@ -642,6 +647,7 @@ class QuietCamApp {
         this.prefs.filterId = filter.id;
         savePrefs(this.prefs);
         this._syncFilterChips();
+        this._syncTrayButtons();
         this._applyPreviewVisuals();
         if (this.recorder.isRecording()) {
           this.recorder.updateLiveParams({ filterId: filter.id });
@@ -757,6 +763,13 @@ class QuietCamApp {
     this.els.trayGridBtn.addEventListener('click', () => this._toggleGrid());
     this.els.trayLevelBtn.addEventListener('click', () => this._toggleLevel());
     this.els.trayMicBtn.addEventListener('click', () => this._toggleVideoAudio());
+
+    // Deck quick-action bar
+    this.els.deckAspectBtn.addEventListener('click', () => this._cycleAspectRatio());
+    this.els.deckTimerBtn.addEventListener('click', () => this._cycleTimer());
+    this.els.deckGridBtn.addEventListener('click', () => this._toggleGrid());
+    this.els.deckHdrBtn.addEventListener('click', () => this._toggleSmartEnhance());
+    this.els.deckStyleBtn.addEventListener('click', () => this.toggleTray());
 
     // Tone & Color tuning deck
     document.querySelectorAll('.tone-tab-btn').forEach((tab) => {
@@ -990,6 +1003,7 @@ class QuietCamApp {
     });
 
     this.els.trayToneResetAll.hidden = !anyModified;
+    this._syncTrayButtons();
   }
 
   _toggleSmartEnhance() {
@@ -1716,6 +1730,7 @@ class QuietCamApp {
 
   toggleTray(force) {
     this.trayOpen = typeof force === 'boolean' ? force : !this.trayOpen;
+    this.els.app.classList.toggle('is-tray-open', this.trayOpen);
     this.els.chevronTray.classList.toggle('is-open', this.trayOpen);
     this.els.chevronBtn.classList.toggle('is-open', this.trayOpen);
     this.els.chevronBtn.setAttribute('aria-expanded', this.trayOpen ? 'true' : 'false');
@@ -1728,7 +1743,7 @@ class QuietCamApp {
       if (this._needsWebGLPreview()) {
         this._renderPreviewFrameOnce();
       }
-    }, 180);
+    }, 240);
   }
 
   _syncTrayButtons() {
@@ -1754,6 +1769,38 @@ class QuietCamApp {
     this.els.trayMicBtn.querySelector('.tray-chip-value').textContent = this.prefs.videoAudio
       ? 'マイクオン'
       : '無音録画';
+
+    // Sync compact deck quick-action bar
+    if (this.els.deckAspectBtn) {
+      this.els.deckAspectBtn.querySelector('.deck-quick-label').textContent = asp;
+      this.els.deckAspectBtn.classList.toggle('is-active', asp !== '4:3');
+    }
+    if (this.els.deckTimerBtn) {
+      this.els.deckTimerBtn.querySelector('.deck-quick-label').textContent =
+        this.prefs.timerSec ? `${this.prefs.timerSec}秒` : 'タイマー';
+      this.els.deckTimerBtn.classList.toggle('is-active', this.prefs.timerSec > 0);
+    }
+    if (this.els.deckGridBtn) {
+      this.els.deckGridBtn.classList.toggle('is-active', this.prefs.gridEnabled);
+    }
+    if (this.els.deckHdrBtn) {
+      this.els.deckHdrBtn.classList.toggle('is-active', Boolean(this.prefs.smartEnhance));
+    }
+    if (this.els.deckStyleBtn) {
+      const styleFilter = getFilterById(this.prefs.filterId);
+      const hasToneMod =
+        Math.abs(this.camera?.evOffset || 0) > 0.05 ||
+        (this.prefs.temperature || 0) !== 0 ||
+        (this.prefs.vibrance || 0) !== 0 ||
+        (this.prefs.tone || 0) !== 0;
+      const styleLabel =
+        this.prefs.filterId !== 'original' ? styleFilter.name : hasToneMod ? '色調整' : styleFilter.name;
+      this.els.deckStyleBtn.querySelector('.deck-quick-label').textContent = styleLabel;
+      this.els.deckStyleBtn.classList.toggle(
+        'is-active',
+        this.prefs.filterId !== 'original' || hasToneMod
+      );
+    }
   }
 
   _applyPreviewVisuals() {

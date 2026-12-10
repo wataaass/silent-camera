@@ -26,11 +26,14 @@
 
 html,
 body {
+  position: fixed;
+  inset: 0;
   margin: 0;
   padding: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-oled);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -53,9 +56,10 @@ body {
 
 /* Main Camera Shell */
 .camera-shell {
-  position: relative;
+  position: fixed;
+  inset: 0;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
   max-width: 600px;
   margin: 0 auto;
   background: var(--bg-oled);
@@ -65,7 +69,9 @@ body {
 }
 
 @media (min-width: 601px) {
+  html,
   body {
+    position: static;
     background: radial-gradient(circle at 50% 25%, #17181d 0%, #070709 70%);
     display: flex;
     align-items: center;
@@ -73,6 +79,8 @@ body {
   }
 
   .camera-shell {
+    position: relative;
+    inset: auto;
     width: 430px;
     height: min(880px, 94dvh);
     border-radius: 44px;
@@ -121,8 +129,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(var(--safe-top) + 10px) 16px 10px;
-  min-height: calc(54px + var(--safe-top));
+  padding: calc(var(--safe-top) + 8px) 14px 8px;
+  min-height: calc(50px + var(--safe-top));
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.7) 100%);
   flex-shrink: 0;
 }
@@ -324,7 +332,8 @@ body {
   position: relative;
   overflow: hidden;
   background: #050507;
-  border-radius: 4px;
+  border-radius: 14px;
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.08);
   touch-action: none;
   transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -343,6 +352,7 @@ body {
   width: 100cqw;
   height: 100cqh;
   border-radius: 0;
+  box-shadow: none;
 }
 
 .camera-video {
@@ -1020,12 +1030,88 @@ body {
 /* Bottom Deck */
 .camera-deck {
   flex-shrink: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, #000000 35%);
-  padding: 8px 20px calc(var(--safe-bottom) + 18px);
+  background: linear-gradient(180deg, rgba(22, 22, 26, 0.94) 0%, #0d0d10 46%, #000000 100%);
+  border-top: 0.5px solid rgba(255, 255, 255, 0.10);
+  border-radius: 20px 20px 0 0;
+  min-height: clamp(205px, 27.5vh, 256px);
+  padding: 12px 16px calc(var(--safe-bottom) + clamp(16px, 2.8vh, 28px));
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 10px;
   z-index: 25;
+  transition: border-radius 0.22s ease, background 0.22s ease, padding 0.22s ease;
+}
+
+.deck-quick-bar {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  max-height: 44px;
+  opacity: 1;
+  overflow: hidden;
+  transition: max-height 0.22s ease, opacity 0.18s ease, margin 0.22s ease;
+}
+
+.deck-quick-btn {
+  appearance: none;
+  height: 36px;
+  padding: 0 2px;
+  border-radius: 12px;
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: transform 0.14s ease, background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.deck-quick-btn:active {
+  transform: scale(0.94);
+}
+
+.deck-quick-btn svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.deck-quick-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-quick-btn.is-active {
+  background: rgba(255, 214, 10, 0.16);
+  border-color: rgba(255, 214, 10, 0.45);
+  color: var(--accent-yellow);
+}
+
+.camera-shell.is-tray-open .deck-quick-bar {
+  max-height: 0;
+  opacity: 0;
+  pointer-events: none;
+  margin-bottom: -8px;
+}
+
+.camera-shell.is-tray-open .camera-deck {
+  min-height: 0;
+  border-radius: 0;
+  border-top: none;
+  background: #000000;
+  padding-top: 8px;
+  padding-bottom: calc(var(--safe-bottom) + 14px);
+  gap: 10px;
 }
 
 .mode-strip {
@@ -1036,10 +1122,11 @@ body {
 }
 
 .mode-btn {
+  position: relative;
   appearance: none;
   border: none;
   background: transparent;
-  padding: 4px 2px;
+  padding: 4px 2px 8px;
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 600;
@@ -1052,6 +1139,18 @@ body {
 .mode-btn.is-active {
   color: var(--accent-yellow);
   transform: scale(1.04);
+}
+
+.mode-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--accent-yellow);
 }
 
 .camera-shell.is-recording-active .mode-strip {
@@ -1221,6 +1320,31 @@ body {
 @keyframes flip-spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(180deg); }
+}
+
+@media (max-height: 700px) {
+  .camera-deck {
+    min-height: auto;
+    padding: 8px 14px calc(var(--safe-bottom) + 10px);
+    gap: 8px;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .deck-quick-btn {
+    height: 32px;
+    border-radius: 10px;
+  }
+
+  .shutter-btn {
+    width: 66px;
+    height: 66px;
+  }
+
+  .gallery-thumb-btn,
+  .flip-btn {
+    width: 46px;
+    height: 46px;
+  }
 }
 
 /* Shared Pill Buttons */
