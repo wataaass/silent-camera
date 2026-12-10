@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quietcam-shell-v7';
+const CACHE_NAME = 'quietcam-shell-v8';
 
 const PRECACHE_URLS = [
   './',

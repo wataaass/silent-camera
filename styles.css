@@ -482,7 +482,7 @@ body {
   transform: translateX(-50%) translateY(0);
 }
 
-/* Tap-to-Focus Reticle + Sun Slider */
+/* Tap-to-Focus Reticle */
 .focus-reticle {
   position: absolute;
   width: 76px;
@@ -527,56 +527,6 @@ body {
 .focus-tick-bottom { left: 50%; bottom: 0; width: 1.5px; height: 6px; transform: translateX(-50%); }
 .focus-tick-left { top: 50%; left: 0; width: 6px; height: 1.5px; transform: translateY(-50%); }
 .focus-tick-right { top: 50%; right: 0; width: 6px; height: 1.5px; transform: translateY(-50%); }
-
-.focus-sun-track {
-  position: absolute;
-  right: -28px;
-  top: -12px;
-  bottom: -12px;
-  width: 22px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.focus-sun-line {
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 50%;
-  width: 1.5px;
-  transform: translateX(-50%);
-  background: rgba(255, 214, 10, 0.5);
-}
-
-.focus-sun-thumb {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 22px;
-  height: 22px;
-  color: var(--accent-yellow);
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
-}
-
-.focus-sun-thumb svg {
-  width: 100%;
-  height: 100%;
-}
-
-.focus-ev-label {
-  position: absolute;
-  bottom: -18px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 10px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--accent-yellow);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
-  white-space: nowrap;
-}
 
 /* Countdown Overlay */
 .countdown-overlay {

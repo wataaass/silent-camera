@@ -272,9 +272,6 @@ class QuietCamApp {
       horizonLine: $('horizon-line'),
       aeafBanner: $('aeaf-lock-banner'),
       focusReticle: $('focus-reticle'),
-      focusSunTrack: $('focus-sun-track'),
-      focusSunThumb: $('focus-sun-thumb'),
-      focusEvLabel: $('focus-ev-label'),
       countdownOverlay: $('countdown-overlay'),
       countdownNumber: $('countdown-number'),
 
@@ -1203,14 +1200,12 @@ class QuietCamApp {
     const activePointers = new Map();
     let pinchStartDist = 0;
     let pinchStartZoom = 1.0;
+    let pinchSessionActive = false;
 
     let tapStartX = 0;
     let tapStartY = 0;
     let tapStartTime = 0;
     let longPressTimer = null;
-    let evDragMode = false;
-    let evDragStartY = 0;
-    let evStartVal = 0;
     let movedSignificantly = false;
 
     const getDistance = (p1, p2) => Math.hypot(p2.clientX - p1.clientX, p2.clientY - p1.clientY);
@@ -1220,6 +1215,8 @@ class QuietCamApp {
       activePointers.set(e.pointerId, e);
 
       if (activePointers.size === 2) {
+        pinchSessionActive = true;
+        movedSignificantly = true;
         clearTimeout(longPressTimer);
         const pts = Array.from(activePointers.values());
         pinchStartDist = getDistance(pts[0], pts[1]);
@@ -1228,17 +1225,14 @@ class QuietCamApp {
         return;
       }
 
-      if (activePointers.size === 1) {
+      if (activePointers.size === 1 && !pinchSessionActive) {
         tapStartX = e.clientX;
         tapStartY = e.clientY;
         tapStartTime = Date.now();
         movedSignificantly = false;
-        evDragMode = false;
-        evDragStartY = e.clientY;
-        evStartVal = this.camera.evOffset;
 
         longPressTimer = setTimeout(async () => {
-          if (!movedSignificantly && activePointers.size === 1) {
+          if (!movedSignificantly && !pinchSessionActive && activePointers.size === 1) {
             const nextLock = !this.camera.aeAfLocked;
             await this.camera.setAeAfLock(nextLock);
             this._placeFocusReticle(tapStartX, tapStartY, { locked: nextLock });
@@ -1267,22 +1261,12 @@ class QuietCamApp {
       }
 
       if (activePointers.size === 1) {
+        if (pinchSessionActive) return;
         const dx = e.clientX - tapStartX;
         const dy = e.clientY - tapStartY;
         if (Math.hypot(dx, dy) > 12) {
           movedSignificantly = true;
           clearTimeout(longPressTimer);
-        }
-
-        if (
-          this.els.focusReticle.classList.contains('is-visible') &&
-          Math.abs(dy) > 14 &&
-          Math.abs(dy) > Math.abs(dx) * 1.3
-        ) {
-          evDragMode = true;
-          const deltaEv = (evDragStartY - e.clientY) / 90;
-          await this._setExposure(evStartVal + deltaEv);
-          this._keepReticleAlive();
         }
       }
     });
@@ -1295,10 +1279,20 @@ class QuietCamApp {
       if (wasTwoFingers && activePointers.size < 2) {
         pinchStartDist = 0;
         this._scheduleHideZoomArcDial();
+        if (activePointers.size === 0) {
+          pinchSessionActive = false;
+        }
         return;
       }
 
-      if (activePointers.size === 0 && !evDragMode && !movedSignificantly && Date.now() - tapStartTime < 500) {
+      if (pinchSessionActive) {
+        if (activePointers.size === 0) {
+          pinchSessionActive = false;
+        }
+        return;
+      }
+
+      if (activePointers.size === 0 && !movedSignificantly && Date.now() - tapStartTime < 500) {
         const rect = vf.getBoundingClientRect();
         const normX = (e.clientX - rect.left) / rect.width;
         const normY = (e.clientY - rect.top) / rect.height;
@@ -1310,7 +1304,7 @@ class QuietCamApp {
           mirror: this.camera.facingMode === 'user' && this.prefs.mirrorFront,
         });
         this._placeFocusReticle(e.clientX, e.clientY, { locked: false });
-      } else if (movedSignificantly && !evDragMode && activePointers.size === 0) {
+      } else if (movedSignificantly && activePointers.size === 0) {
         const dx = e.clientX - tapStartX;
         const dy = e.clientY - tapStartY;
         if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5 && !this.recorder.isRecording()) {
@@ -1337,7 +1331,6 @@ class QuietCamApp {
     void this.els.focusReticle.offsetWidth;
     this.els.focusReticle.classList.add('is-visible', 'is-pulse');
     this.els.focusReticle.classList.toggle('is-locked', locked);
-    this._syncSunThumbPosition();
     this._keepReticleAlive(locked ? 6000 : 3200);
   }
 
@@ -1350,17 +1343,9 @@ class QuietCamApp {
     }, ms);
   }
 
-  _syncSunThumbPosition() {
-    const ev = this.camera.evOffset || 0;
-    const pct = 50 - (ev / 2.0) * 38;
-    this.els.focusSunThumb.style.top = `${pct}%`;
-    this.els.focusEvLabel.textContent = ev === 0 ? '0.0' : `${ev > 0 ? '+' : ''}${ev.toFixed(1)}`;
-  }
-
   async _setExposure(ev) {
     const res = await this.camera.setExposureCompensation(ev);
     this.visualEvOffset = res.visualEv;
-    this._syncSunThumbPosition();
     this._syncToneDeckUI();
     this._applyPreviewVisuals();
     this._scheduleFilterPreviews();
