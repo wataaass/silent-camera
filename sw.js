@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quietcam-shell-v2';
+const CACHE_NAME = 'quietcam-shell-v3';
 
 const PRECACHE_URLS = [
   './',
@@ -9,6 +9,7 @@ const PRECACHE_URLS = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/favicon-32.png',
+  './js/isp.js',
   './js/filters.js',
   './js/storage.js',
   './js/camera.js',

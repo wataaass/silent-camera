@@ -63,6 +63,7 @@
     <main class="viewfinder-stage">
       <div id="viewfinder" class="viewfinder" data-aspect="4:3">
         <video id="camera-video" class="camera-video" autoplay playsinline muted></video>
+        <canvas id="camera-preview-canvas" class="camera-preview-canvas" aria-hidden="true"></canvas>
 
         <!-- 3x3 Rule of Thirds Grid -->
         <div id="grid-overlay" class="grid-overlay" aria-hidden="true">
@@ -146,6 +147,10 @@
     <!-- Expandable iOS Chevron Control Tray -->
     <section id="chevron-tray" class="chevron-tray" aria-label="撮影詳細設定">
       <div class="tray-quick-row">
+        <button id="tray-pro-isp-btn" class="tray-chip-btn is-active" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>
+          <span class="tray-chip-value">スマート補正</span>
+        </button>
         <button id="tray-flash-btn" class="tray-chip-btn" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
           <span class="tray-chip-value">フラッシュオフ</span>
@@ -172,13 +177,23 @@
         </button>
       </div>
 
-      <!-- Exposure Compensation Bar -->
-      <div class="tray-ev-row">
-        <span class="tray-ev-label">露出</span>
-        <input id="tray-ev-slider" class="tray-ev-slider" type="range" min="-2" max="2" step="0.1" value="0" aria-label="露出補正" />
-        <button id="tray-ev-reset" class="tray-ev-reset" type="button" title="露出を0に戻す">
-          <span id="tray-ev-value">±0.0</span>
-        </button>
+      <!-- Tone & Color Tuning Deck -->
+      <div class="tray-tone-deck">
+        <div class="tone-tab-row" role="tablist" aria-label="画質・色彩調整">
+          <button class="tone-tab-btn is-active" type="button" data-tone-param="ev" role="tab" aria-selected="true">露出</button>
+          <button class="tone-tab-btn" type="button" data-tone-param="temperature" role="tab" aria-selected="false">色温度</button>
+          <button class="tone-tab-btn" type="button" data-tone-param="vibrance" role="tab" aria-selected="false">鮮やかさ</button>
+          <button class="tone-tab-btn" type="button" data-tone-param="tone" role="tab" aria-selected="false">明暗HDR</button>
+          <button class="tone-tab-btn" type="button" data-tone-param="sharpness" role="tab" aria-selected="false">鮮明度</button>
+          <button id="tray-tone-reset-all" class="tone-reset-all-btn" type="button" hidden>リセット</button>
+        </div>
+        <div class="tray-ev-row">
+          <span id="tray-tone-label" class="tray-ev-label">露出</span>
+          <input id="tray-tone-slider" class="tray-ev-slider" type="range" min="-2" max="2" step="0.1" value="0" aria-label="画質調整スライダー" />
+          <button id="tray-tone-reset" class="tray-ev-reset" type="button" title="この項目を標準に戻す">
+            <span id="tray-tone-value">±0.0</span>
+          </button>
+        </div>
       </div>
 
       <!-- Photographic Style Filter Filmstrip -->
@@ -255,6 +270,28 @@
               <div id="setting-lens-row" class="settings-row" hidden>
                 <label for="setting-lens-select">背面レンズ選択</label>
                 <select id="setting-lens-select" class="ios-select"></select>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">画質・色彩エンジン</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-smart-enhance">スマートHDR / 自動色補正</label>
+                <input id="setting-smart-enhance" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-multi-frame">マルチフレームノイズ低減</label>
+                <input id="setting-multi-frame" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-wide-color">広色域 Display-P3</label>
+                <input id="setting-wide-color" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <span>画質エンジン</span>
+                <strong id="settings-sensor-info" class="settings-meta">—</strong>
               </div>
             </div>
           </section>

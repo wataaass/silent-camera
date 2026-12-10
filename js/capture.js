@@ -1,9 +1,16 @@
-import { drawFilteredToCanvas } from './filters.js';
+import { drawFilteredToCanvas, getFilterById } from './filters.js';
+import {
+  DEFAULT_COLOR_TUNING,
+  applyCpuIspToCanvas,
+  captureDenoisedSource,
+  computeIspUniforms,
+  supportsDisplayP3Canvas,
+} from './isp.js';
 
 export const IMAGE_FORMAT_PRESETS = {
   jpeg98: { id: 'jpeg98', mime: 'image/jpeg', quality: 0.98, ext: 'jpg', shortLabel: 'JPEG' },
   png: { id: 'png', mime: 'image/png', quality: undefined, ext: 'png', shortLabel: 'PNG' },
-  jpeg90: { id: 'jpeg90', mime: 'image/jpeg', quality: 0.90, ext: 'jpg', shortLabel: 'JPEG' },
+  jpeg90: { id: 'jpeg90', mime: 'image/jpeg', quality: 0.9, ext: 'jpg', shortLabel: 'JPEG' },
 };
 
 export function makeTimestampFilename(ext, prefix = 'QuietCam') {
@@ -68,8 +75,13 @@ export async function createThumbnailBlob(sourceCanvas, maxEdge = 280) {
   thumb.width = tw;
   thumb.height = th;
   const ctx = thumb.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(sourceCanvas, 0, 0, sw, sh, 0, 0, tw, th);
-  return canvasToBlob(thumb, 'image/jpeg', 0.82);
+  const blob = await canvasToBlob(thumb, 'image/jpeg', 0.84);
+  thumb.width = 0;
+  thumb.height = 0;
+  return blob;
 }
 
 /**
@@ -85,50 +97,128 @@ export async function captureSilentPhoto({
   mirror = false,
   formatPreset = 'jpeg98',
   aspectLabel = '4:3',
+  tuning = DEFAULT_COLOR_TUNING,
+  smartEnhance = true,
+  multiFrame = true,
+  wideColor = true,
+  sceneStats = null,
+  ispRenderer = null,
+  isDemoMode = false,
+  isBurst = false,
 }) {
   const vw = videoEl.videoWidth || 1440;
   const vh = videoEl.videoHeight || 1920;
-  const { sx, sy, sw, sh } = computeCropRect(vw, vh, targetAspect, digitalZoom);
+  const cropRect = computeCropRect(vw, vh, targetAspect, digitalZoom);
+  const { sw, sh } = cropRect;
 
   const preset = IMAGE_FORMAT_PRESETS[formatPreset] || IMAGE_FORMAT_PRESETS.jpeg98;
-  const canvas = document.createElement('canvas');
-  canvas.width = sw;
-  canvas.height = sh;
-  const ctx = canvas.getContext('2d', { willReadFrequently: false });
+  const { canvas: srcCanvas, framesUsed, colorSpace } = await captureDenoisedSource({
+    videoEl,
+    cropRect,
+    multiFrame: Boolean(multiFrame && !isBurst && !isDemoMode),
+    wideColor,
+  });
 
-  drawFilteredToCanvas(ctx, videoEl, sx, sy, sw, sh, sw, sh, filterId, evOffset, mirror);
+  const filterPreset = getFilterById(filterId);
+  const uniforms = computeIspUniforms({
+    recipe: filterPreset.recipe,
+    evOffset,
+    tuning,
+    smartEnhance,
+    sceneStats,
+  });
 
-  let blob;
+  let outputCanvas = null;
+  let fallbackCanvas = null;
+  let activeColorSpace = colorSpace;
+
   try {
-    blob = await canvasToBlob(canvas, preset.mime, preset.quality);
-  } catch {
-    blob = await canvasToBlob(canvas, 'image/jpeg', 0.95);
+    if (ispRenderer && ispRenderer.canRenderDimensions(sw, sh)) {
+      ispRenderer.setWideColor(wideColor);
+      const ok = ispRenderer.render({
+        source: srcCanvas,
+        srcWidth: sw,
+        srcHeight: sh,
+        outWidth: sw,
+        outHeight: sh,
+        cropRect: { sx: 0, sy: 0, sw, sh },
+        mirror,
+        uniforms,
+      });
+      if (ok) {
+        outputCanvas = ispRenderer.canvas;
+        activeColorSpace = ispRenderer.getActiveColorSpace();
+      }
+    }
+
+    if (!outputCanvas) {
+      const useP3 = Boolean(wideColor && supportsDisplayP3Canvas());
+      const ctxOpts = useP3 ? { colorSpace: 'display-p3' } : undefined;
+      fallbackCanvas = document.createElement('canvas');
+      fallbackCanvas.width = sw;
+      fallbackCanvas.height = sh;
+      const ctx = fallbackCanvas.getContext('2d', ctxOpts) || fallbackCanvas.getContext('2d');
+      applyCpuIspToCanvas(
+        ctx,
+        srcCanvas,
+        { sx: 0, sy: 0, sw, sh },
+        sw,
+        sh,
+        mirror,
+        uniforms
+      );
+      outputCanvas = fallbackCanvas;
+      activeColorSpace = useP3 ? 'display-p3' : 'srgb';
+    }
+
+    let blob;
+    try {
+      blob = await canvasToBlob(outputCanvas, preset.mime, preset.quality);
+    } catch {
+      blob = await canvasToBlob(outputCanvas, 'image/jpeg', 0.95);
+    }
+
+    const thumbBlob = await createThumbnailBlob(outputCanvas, 280);
+    const actualExt = blob.type === 'image/png' ? 'png' : 'jpg';
+    const createdAt = Date.now();
+
+    return {
+      id: `photo_${createdAt}_${Math.random().toString(36).slice(2, 8)}`,
+      type: 'photo',
+      mimeType: blob.type || preset.mime,
+      filename: makeTimestampFilename(actualExt),
+      width: sw,
+      height: sh,
+      size: blob.size,
+      createdAt,
+      filterId,
+      aspectRatio: aspectLabel,
+      colorSpace: activeColorSpace,
+      enhanced: Boolean(smartEnhance),
+      framesUsed,
+      blob,
+      thumbBlob,
+    };
+  } finally {
+    srcCanvas.width = 0;
+    srcCanvas.height = 0;
+    if (fallbackCanvas) {
+      fallbackCanvas.width = 0;
+      fallbackCanvas.height = 0;
+    }
   }
-
-  const thumbBlob = await createThumbnailBlob(canvas, 280);
-  const actualExt = blob.type === 'image/png' ? 'png' : 'jpg';
-  const createdAt = Date.now();
-
-  return {
-    id: `photo_${createdAt}_${Math.random().toString(36).slice(2, 8)}`,
-    type: 'photo',
-    mimeType: blob.type || preset.mime,
-    filename: makeTimestampFilename(actualExt),
-    width: sw,
-    height: sh,
-    size: blob.size,
-    createdAt,
-    filterId,
-    aspectRatio: aspectLabel,
-    blob,
-    thumbBlob,
-  };
 }
 
 export function pickBestVideoMimeType() {
   if (typeof MediaRecorder === 'undefined') return '';
   const candidates = [
+    'video/mp4;codecs=avc1.640032,mp4a.40.2',
+    'video/mp4;codecs=avc1.640028,mp4a.40.2',
+    'video/mp4;codecs=avc1.4d4028,mp4a.40.2',
     'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1.640032',
+    'video/mp4;codecs=avc1.640028',
+    'video/mp4;codecs=avc1.4d4028',
     'video/mp4;codecs=avc1.42E01E',
     'video/mp4',
     'video/webm;codecs=vp9,opus',
@@ -158,6 +248,7 @@ export class VideoRecorderController {
     this._audioStream = null;
     this._thumbBlob = null;
     this._meta = null;
+    this._liveParams = null;
   }
 
   isRecording() {
@@ -174,6 +265,11 @@ export class VideoRecorderController {
     mirror = false,
     aspectLabel = '16:9',
     recordAudio = false,
+    tuning = DEFAULT_COLOR_TUNING,
+    smartEnhance = true,
+    wideColor = true,
+    getSceneStats = null,
+    ispRenderer = null,
     onTick,
   }) {
     if (this.recording) return;
@@ -190,37 +286,60 @@ export class VideoRecorderController {
     const dw = Math.max(2, Math.floor((sw * scale) / 2) * 2);
     const dh = Math.max(2, Math.floor((sh * scale) / 2) * 2);
 
+    const useP3 = Boolean(wideColor && supportsDisplayP3Canvas());
+    const ctxOpts = useP3 ? { colorSpace: 'display-p3' } : undefined;
     const canvas = document.createElement('canvas');
     canvas.width = dw;
     canvas.height = dh;
     this._canvas = canvas;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', ctxOpts) || canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
-    // Capture crisp first frame immediately for thumbnail
-    drawFilteredToCanvas(ctx, videoEl, sx, sy, sw, sh, dw, dh, filterId, evOffset, mirror);
-    this._thumbBlob = await createThumbnailBlob(canvas, 280);
+    if (ispRenderer) {
+      ispRenderer.setWideColor(wideColor);
+    }
 
-    // Keep live state reference if user adjusts zoom/filter during recording via getter callbacks
-    this._getRenderParams = () => ({
+    this._liveParams = {
+      targetAspect,
+      digitalZoom,
+      filterId,
+      evOffset,
+      mirror,
+      tuning: { ...DEFAULT_COLOR_TUNING, ...(tuning || {}) },
+      smartEnhance: Boolean(smartEnhance),
+    };
+
+    const initialSceneStats = typeof getSceneStats === 'function' ? getSceneStats() : null;
+    drawFilteredToCanvas(
+      ctx,
+      videoEl,
       sx,
       sy,
       sw,
       sh,
+      dw,
+      dh,
       filterId,
       evOffset,
       mirror,
-    });
+      {
+        tuning: this._liveParams.tuning,
+        smartEnhance: this._liveParams.smartEnhance,
+        sceneStats: initialSceneStats,
+        renderer: ispRenderer,
+      }
+    );
+    this._thumbBlob = await createThumbnailBlob(canvas, 280);
 
     const renderLoop = () => {
       if (!this.recording) return;
       const vwNow = videoEl.videoWidth || vw;
       const vhNow = videoEl.videoHeight || vh;
-      const rect = computeCropRect(
-        vwNow,
-        vhNow,
-        this._liveParams?.targetAspect ?? targetAspect,
-        this._liveParams?.digitalZoom ?? digitalZoom
-      );
+      const p = this._liveParams;
+      const rect = computeCropRect(vwNow, vhNow, p.targetAspect, p.digitalZoom);
+      const sceneStats = typeof getSceneStats === 'function' ? getSceneStats() : null;
+
       drawFilteredToCanvas(
         ctx,
         videoEl,
@@ -230,18 +349,31 @@ export class VideoRecorderController {
         rect.sh,
         dw,
         dh,
-        this._liveParams?.filterId ?? filterId,
-        this._liveParams?.evOffset ?? evOffset,
-        this._liveParams?.mirror ?? mirror
+        p.filterId,
+        p.evOffset,
+        p.mirror,
+        {
+          tuning: p.tuning,
+          smartEnhance: p.smartEnhance,
+          sceneStats,
+          renderer: ispRenderer,
+        }
       );
       this._rafId = requestAnimationFrame(renderLoop);
     };
 
-    this._liveParams = { targetAspect, digitalZoom, filterId, evOffset, mirror };
+    const t = this._liveParams.tuning;
+    const hasToneAdjust =
+      t.temperature !== 0 ||
+      t.vibrance !== 0 ||
+      t.tone !== 0 ||
+      t.sharpness !== DEFAULT_COLOR_TUNING.sharpness;
 
     let outputStream;
     const needsCanvasPipeline =
+      Boolean(smartEnhance) ||
       filterId !== 'original' ||
+      hasToneAdjust ||
       Math.abs(evOffset) > 0.01 ||
       mirror ||
       digitalZoom > 1.01 ||
@@ -261,18 +393,23 @@ export class VideoRecorderController {
     if (recordAudio && navigator.mediaDevices?.getUserMedia) {
       try {
         this._audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        this._audioStream.getAudioTracks().forEach((t) => outputStream.addTrack(t));
+        this._audioStream.getAudioTracks().forEach((tr) => outputStream.addTrack(tr));
       } catch {
         // Proceed silently if mic permission denied
       }
     }
 
     const mimeType = pickBestVideoMimeType();
-    const options = { videoBitsPerSecond: 8_000_000 };
+    const options = { videoBitsPerSecond: 12_000_000 };
     if (mimeType) options.mimeType = mimeType;
 
     this.chunks = [];
-    this.recorder = new MediaRecorder(outputStream, options);
+    try {
+      this.recorder = new MediaRecorder(outputStream, options);
+    } catch {
+      this.recorder = new MediaRecorder(outputStream, mimeType ? { mimeType } : undefined);
+    }
+
     this.recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
         this.chunks.push(ev.data);
@@ -284,6 +421,8 @@ export class VideoRecorderController {
       height: dh,
       filterId,
       aspectLabel,
+      colorSpace: useP3 ? 'display-p3' : 'srgb',
+      enhanced: Boolean(smartEnhance),
       mimeType: this.recorder.mimeType || mimeType || 'video/webm',
     };
 
@@ -299,8 +438,12 @@ export class VideoRecorderController {
   }
 
   updateLiveParams(params) {
-    if (this._liveParams) {
-      Object.assign(this._liveParams, params);
+    if (this._liveParams && params) {
+      if (params.tuning) {
+        this._liveParams.tuning = { ...this._liveParams.tuning, ...params.tuning };
+      }
+      const { tuning: _ignored, ...rest } = params;
+      Object.assign(this._liveParams, rest);
     }
   }
 
@@ -358,14 +501,21 @@ export class VideoRecorderController {
       createdAt,
       filterId: this._meta?.filterId || 'original',
       aspectRatio: this._meta?.aspectLabel || '16:9',
+      colorSpace: this._meta?.colorSpace || 'srgb',
+      enhanced: Boolean(this._meta?.enhanced),
       blob,
       thumbBlob: this._thumbBlob,
     };
 
+    if (this._canvas) {
+      this._canvas.width = 0;
+      this._canvas.height = 0;
+      this._canvas = null;
+    }
     this.recorder = null;
     this.chunks = [];
     this._thumbBlob = null;
-    this._canvas = null;
+    this._liveParams = null;
 
     return record;
   }
