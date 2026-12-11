@@ -16,6 +16,7 @@ export class MotionGate {
     this.active = false;
     this.lastRate = null; // 度/秒
     this.lastEventAt = 0;
+    this.granted = false;
     this._onMotion = this._onMotion.bind(this);
   }
 
@@ -27,19 +28,36 @@ export class MotionGate {
     if (typeof window === 'undefined' || typeof DeviceMotionEvent === 'undefined') {
       return false;
     }
-    if (fromUserGesture && typeof DeviceMotionEvent.requestPermission === 'function') {
+    const needsAsk = typeof DeviceMotionEvent.requestPermission === 'function';
+    if (fromUserGesture && needsAsk) {
       try {
         const res = await DeviceMotionEvent.requestPermission();
         if (res !== 'granted') return false;
+        this.granted = true;
       } catch {
         // デスクトップのエミュレーションなどでは呼べないことがある
       }
+    } else if (!needsAsk) {
+      this.granted = true;
     }
     if (!this.active) {
       window.addEventListener('devicemotion', this._onMotion, true);
       this.active = true;
     }
     return true;
+  }
+
+  /**
+   * センサーを使うのにユーザーの許可（タップ）が要る状態か。
+   * iPhone は許可がページを開き直すと消えるため、起動直後はこの状態になる。
+   */
+  get needsPermission() {
+    return (
+      typeof DeviceMotionEvent !== 'undefined' &&
+      typeof DeviceMotionEvent.requestPermission === 'function' &&
+      !this.granted &&
+      !this.hasData
+    );
   }
 
   /** 実際にジャイロの値を受け取れているか */
@@ -61,7 +79,9 @@ export class MotionGate {
     const mag = Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0);
     // 軽く平滑化してノイズで誤判定しないようにする
     this.lastRate = this.lastRate == null ? mag : this.lastRate * 0.4 + mag * 0.6;
+    const first = this.lastEventAt === 0;
     this.lastEventAt = performance.now();
+    if (first) this.onFirstData?.();
   }
 
   /**

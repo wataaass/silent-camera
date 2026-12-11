@@ -257,6 +257,8 @@ class QuietCamApp {
       horizonLineEl: this.els.horizonLine,
     });
     this.motionGate = new MotionGate();
+    // 許可済みの端末では起動後に最初の値が届いた時点で「許可待ち」表示を消す
+    this.motionGate.onFirstData = () => this._syncStillShutterUI();
     this.gallery = new GalleryController({
       onLibraryChange: (items) => this._updateGalleryThumb(items),
       onQuickUpdate: (record, count) => this._updateGalleryThumbQuick(record, count),
@@ -1072,7 +1074,14 @@ class QuietCamApp {
       this._setStillShutter(e.target.checked);
     });
 
-    this.els.stillShutterBtn?.addEventListener('click', () => {
+    this.els.stillShutterBtn?.addEventListener('click', async () => {
+      // ON のままセンサーの許可が切れている（iPhone でページを開き直した）ときは、OFF にせず許可だけ求める
+      if (this.prefs.stillShutter && this.motionGate.needsPermission) {
+        const ok = await this.motionGate.enable({ fromUserGesture: true });
+        this._syncStillShutterUI();
+        this.showToast(ok ? '静止待ちシャッター：オン' : 'センサーが許可されなかったため、静止待ちは使えません');
+        return;
+      }
       this._setStillShutter(!this.prefs.stillShutter);
     });
 
@@ -1635,10 +1644,6 @@ class QuietCamApp {
     window.addEventListener('pointercancel', releaseShutter);
 
     this.els.shutterBtn.addEventListener('click', () => {
-      // iOS ではジャイロの許可はタップの中でしか求められないので、未取得ならここで求める
-      if (this.prefs.stillShutter && !this.motionGate.hasData) {
-        this.motionGate.enable({ fromUserGesture: true });
-      }
       if (this.mode === 'burst' && startedHoldBurst) {
         startedHoldBurst = false;
         return;
@@ -1724,7 +1729,13 @@ class QuietCamApp {
         await this._saveQueue;
       }
 
-      if (!isBurst && this.prefs.stillShutter && this.mode !== 'video') {
+      if (!isBurst && this.prefs.stillShutter && this.mode !== 'video' && this.motionGate.needsPermission) {
+        // 撮影の途中で許可ダイアログは出さない。右上のボタンで許可してもらうよう一度だけ案内する
+        if (!this._stillPermissionHinted) {
+          this._stillPermissionHinted = true;
+          this.showToast('静止待ちを使うには、右上の黄色いボタンを押してセンサーを許可してください');
+        }
+      } else if (!isBurst && this.prefs.stillShutter && this.mode !== 'video') {
         this.els.shutterBtn.classList.add('is-waiting-still');
         this._stillWaitAbort = new AbortController();
         try {
@@ -2174,6 +2185,7 @@ class QuietCamApp {
     const on = Boolean(this.prefs.stillShutter);
     if (this.els.stillShutterBtn) {
       this.els.stillShutterBtn.classList.toggle('is-active', on);
+      this.els.stillShutterBtn.classList.toggle('needs-permission', on && this.motionGate.needsPermission);
       this.els.stillShutterBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     if (this.els.settingStillShutter) this.els.settingStillShutter.checked = on;

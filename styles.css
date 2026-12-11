@@ -286,6 +286,13 @@ body {
   border-color: rgba(255, 214, 10, 0.55);
 }
 
+/* ON だがセンサーの許可待ち（タップで許可） */
+.still-shutter-btn.is-active.needs-permission {
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.8;
+}
+
 .rec-timer-pill {
   position: absolute;
   left: 50%;
