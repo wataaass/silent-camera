@@ -2417,3 +2417,78 @@ body {
 .ocr-actions > button {
   flex: 1;
 }
+
+/* ---------- 新しいバージョンのお知らせ ---------- */
+.update-notice {
+  position: absolute;
+  top: calc(var(--top-clearance) + 100px); /* 通知（トースト）と重ならない位置 */
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28; /* 設定やギャラリーを開いているときは、その下に隠れる */
+  width: min(360px, calc(100% - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(34, 34, 38, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 0.5px solid rgba(255, 214, 10, 0.55);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+  font-family: var(--font-sans);
+}
+
+.update-notice[hidden] {
+  display: none;
+}
+
+.update-notice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.update-notice-text strong {
+  color: var(--accent-yellow);
+  font-size: 14px;
+}
+
+.update-notice-note[hidden] {
+  display: none;
+}
+
+.update-notice-how {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.update-notice-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.update-notice-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 14px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.update-notice-btn.is-primary {
+  background: var(--accent-yellow);
+  color: #000000;
+}
+
+.update-notice-btn:disabled {
+  opacity: 0.5;
+}
