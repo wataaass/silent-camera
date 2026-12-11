@@ -1,0 +1,14 @@
+ppocrv6_small_dict.txt: character dictionary of PP-OCRv6_small_rec
+(taken from PostProcess.character_dict in inference.yml of
+https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx).
+
+PaddleOCR models and dictionaries: Copyright (c) PaddlePaddle Authors.
+Licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0).
+
+The model files themselves (PP-OCRv6_small_det / PP-OCRv6_small_rec, ONNX)
+are downloaded at runtime from Hugging Face, pinned to a fixed revision and
+checked by SHA-256 (see js/ocr-worker.js).
+
+js/ocr.js embeds pdf.ttf ("GlyphLessFont") from Tesseract OCR
+(https://github.com/tesseract-ocr/tesseract), Apache License 2.0.
