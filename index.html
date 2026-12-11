@@ -373,6 +373,19 @@
           </section>
 
           <section class="settings-group">
+            <h3 class="settings-group-title">未保存・自動削除</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-auto-delete">保存後にアプリ内から自動削除</label>
+                <input id="setting-auto-delete" class="ios-switch" type="checkbox" checked />
+              </div>
+            </div>
+            <p class="settings-hint">
+              ※ ライブラリから「保存 / 共有」やダウンロードをした写真・動画を、アプリ内ライブラリから自動で削除します。♥ お気に入りにした項目は削除されません。
+            </p>
+          </section>
+
+          <section class="settings-group">
             <h3 class="settings-group-title">ホーム画面に追加（アプリ化・無料）</h3>
             <div class="settings-card">
               <button id="pwa-install-btn" class="settings-action-btn is-accent" type="button" hidden>
@@ -447,13 +460,20 @@
         <header class="lightbox-header">
           <button id="lightbox-back-btn" class="gallery-nav-btn" type="button">戻る</button>
           <span id="lightbox-counter" class="lightbox-counter">1 / 1</span>
-          <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="16" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12.01" y2="8" />
-            </svg>
-          </button>
+          <div class="lightbox-header-actions">
+            <button id="lightbox-fav-btn" class="icon-circle-btn lightbox-fav-btn" type="button" aria-label="お気に入りに追加" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z" />
+              </svg>
+            </button>
+            <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="16" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12.01" y2="8" />
+              </svg>
+            </button>
+          </div>
         </header>
 
         <div id="lightbox-stage" class="lightbox-stage">
