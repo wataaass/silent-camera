@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quietcam-shell-v15';
+const CACHE_NAME = 'quietcam-shell-v16';
 
 const PRECACHE_URLS = [
   './',
@@ -18,6 +18,7 @@ const PRECACHE_URLS = [
   './js/stabilizer.js',
   './js/qr.js',
   './js/ocr.js',
+  './js/ocr-worker.js',
   './js/gallery.js',
   './js/main.js'
 ];
@@ -34,7 +35,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key !== CACHE_NAME && !key.startsWith('quietcam-ocr-'))
           .map((key) => caches.delete(key))
       )
     )
@@ -54,6 +55,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/') ||
     url.pathname.endsWith('.html') ||
     url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.mjs') ||
     url.pathname.endsWith('.css') ||
     url.pathname.endsWith('.webmanifest');
 

@@ -1989,7 +1989,7 @@ class QuietCamApp {
     if (nextMode === 'document' && this.ocr) {
       if (!this.ocr.isReady && !this._docHinted) {
         this._docHinted = true;
-        this.showToast('書類モード：撮るとすぐ文字認識します（初回は認識データを読み込みます）');
+        this.showToast('書類モード：撮るとすぐ文字認識します（初回は認識データ 約46MB を読み込みます）');
       }
       // 先に読み込んでおき、撮ってすぐ認識を始められるようにする
       this.ocr.warmUp().catch(() => {});
@@ -2154,7 +2154,7 @@ class QuietCamApp {
   _addDocPage(record) {
     if (!record?.blob) return;
     // 撮ったらすぐ裏で認識を始める（PDF を作るときには終わっていることが多い）
-    const job = this.ocr.recognizePage(record.blob, { title: record.filename });
+    const job = this.ocr.recognizePage(record.blob);
     job.catch(() => {});
     this._docPages.push({ id: record.id, job });
     this._syncDocSessionUI();
@@ -2191,10 +2191,11 @@ class QuietCamApp {
 
   _onOcrProgress(m) {
     if (!this._ocrActive || !m) return;
-    if (m.status === 'loading language traineddata' || m.status === 'loading tesseract core') {
+    if (m.status === 'loading') {
       const pct = typeof m.progress === 'number' ? ` ${Math.round(m.progress * 100)}%` : '';
-      this._setOcrStatus(`文字認識データを準備中…${pct}`);
-    } else if (m.status === 'recognizing text' && typeof m.progress === 'number' && this._ocrPageInfo) {
+      const mb = m.total ? `（初回のみ約${Math.round(m.total / 1e6)}MB）` : '';
+      this._setOcrStatus(`文字認識データを準備中…${pct}${mb}`);
+    } else if (m.status === 'recognizing' && typeof m.progress === 'number' && this._ocrPageInfo) {
       const { index, total } = this._ocrPageInfo;
       this._setOcrStatus(`ページ ${index + 1}/${total} を認識中…`, {
         progress: (index + m.progress) / total,
@@ -2217,7 +2218,7 @@ class QuietCamApp {
 
     const total = pages.length;
     const texts = [];
-    const pdfs = [];
+    const pdfPages = [];
     try {
       for (let i = 0; i < total; i += 1) {
         if (runId !== this._ocrRunId) return;
@@ -2230,16 +2231,16 @@ class QuietCamApp {
         } else {
           const blob = await getMediaBlob(page.id);
           if (!blob) throw new Error('写真を読み込めませんでした');
-          result = await this.ocr.recognizePage(blob, { title: page.title });
+          result = await this.ocr.recognizePage(blob);
         }
         texts.push(tidyOcrText(result.text));
-        pdfs.push(result.pdfBytes);
+        pdfPages.push(result.page);
         if (runId !== this._ocrRunId) return;
         this.els.ocrText.value =
           total > 1 ? texts.map((t, idx) => `── ${idx + 1}ページ ──\n${t}`).join('\n\n') : texts[0];
       }
       this._setOcrStatus('PDF を作成中…', { progress: 1 });
-      const merged = await this.ocr.mergePdfs(pdfs, { title: 'QuietCam' });
+      const merged = await this.ocr.buildPdf(pdfPages, { title: 'QuietCam' });
       if (runId !== this._ocrRunId) return;
       this._ocrPdfBlob = new Blob([merged], { type: 'application/pdf' });
       this._ocrPdfName = makeTimestampFilename('pdf');
