@@ -365,9 +365,7 @@ class QuietCamApp {
       docSessionText: $('doc-session-text'),
       docSessionClear: $('doc-session-clear'),
       updateNotice: $('update-notice'),
-      updateNoticeNote: $('update-notice-note'),
-      updateReloadBtn: $('update-reload-btn'),
-      updateLaterBtn: $('update-later-btn'),
+      updateCloseBtn: $('update-close-btn'),
       settingsVersion: $('settings-version'),
       settingsUpdateCheckBtn: $('settings-update-check-btn'),
       ocrModal: $('ocr-modal'),
@@ -492,8 +490,7 @@ class QuietCamApp {
     this._updateDismissed = null;
     this._lastUpdateCheck = 0;
     this.els.settingsVersion.textContent = this._appVersion || '不明';
-    this.els.updateReloadBtn.addEventListener('click', () => this._applyUpdate());
-    this.els.updateLaterBtn.addEventListener('click', () => {
+    this.els.updateCloseBtn.addEventListener('click', () => {
       this._updateDismissed = this._latestVersion;
       this.els.updateNotice.hidden = true;
     });
@@ -515,10 +512,7 @@ class QuietCamApp {
       const res = await fetch(`./js/version.js?check=${now}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(String(res.status));
       const text = await res.text();
-      latest = {
-        version: /QUIETCAM_VERSION\s*=\s*'([^']+)'/.exec(text)?.[1] || '',
-        note: /QUIETCAM_VERSION_NOTE\s*=\s*'([^']*)'/.exec(text)?.[1] || '',
-      };
+      latest = { version: /QUIETCAM_VERSION\s*=\s*'([^']+)'/.exec(text)?.[1] || '' };
     } catch {
       if (manual) this.showToast('更新を確認できませんでした。ネット接続を確かめてください');
       return;
@@ -533,23 +527,15 @@ class QuietCamApp {
     }
     this._latestVersion = latest.version;
     // Service Worker（オフライン用のキャッシュ）も新しい版に入れ替えておく
-    navigator.serviceWorker?.getRegistration?.().then((reg) => reg?.update()).catch(() => {});
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration?.();
+      await reg?.update();
+    } catch {
+      // 入れ替えに失敗しても、開き直せばネットから新しい版を読み込む
+    }
     if (!manual && this._updateDismissed === latest.version) return;
-    this.els.updateNoticeNote.textContent = latest.note ? `更新内容：${latest.note}` : '';
-    this.els.updateNoticeNote.hidden = !latest.note;
     this.els.updateNotice.hidden = false;
     if (manual) this.closeSettings();
-  }
-
-  async _applyUpdate() {
-    if (this.recorder.isRecording()) {
-      this.showToast('録画を止めてから更新してください');
-      return;
-    }
-    this.els.updateReloadBtn.disabled = true;
-    // 保存中の写真があれば、書き終わるのを待ってから読み込み直す
-    await Promise.race([this._saveQueue.catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
-    window.location.reload();
   }
 
   _setupPwaInstallPrompt() {
