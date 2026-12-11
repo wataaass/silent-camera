@@ -1,4 +1,5 @@
 import { drawFilteredToCanvas, getFilterById } from './filters.js';
+import { pickSharpestFrame } from './stabilizer.js';
 import {
   DEFAULT_COLOR_TUNING,
   applyCpuIspToCanvas,
@@ -240,6 +241,7 @@ export async function grabSilentPhotoFrame({
   ispRenderer = null,
   isDemoMode = false,
   isBurst = false,
+  bestShot = false,
 }) {
   const vw = videoEl.videoWidth || 1440;
   const vh = videoEl.videoHeight || 1920;
@@ -268,7 +270,26 @@ export async function grabSilentPhotoFrame({
   let framesUsed = 1;
   let rendered = false;
 
+  // ベストショット選択: 直後の数フレームから最もブレの少ない1枚を元画像にする
+  // （連写・デモ・マルチフレーム合成のときは使わない）
+  let bestFrame = null;
+  let frameSource = videoEl;
+  let frameW = vw;
+  let frameH = vh;
+  let frameRect = cropRect;
+  const useBestShot = Boolean(bestShot && !isBurst && !isDemoMode && !useMultiFrame);
+
   try {
+    if (useBestShot) {
+      bestFrame = await pickSharpestFrame(videoEl, cropRect).catch(() => null);
+      if (bestFrame) {
+        frameSource = bestFrame.bitmap;
+        frameW = sw;
+        frameH = sh;
+        frameRect = { sx: 0, sy: 0, sw, sh };
+      }
+    }
+
     if (!useMultiFrame && pureIdentity) {
       // Fastest native pass-through path: zero WebGL upload, zero pixel processing, exact hardware colors
       snapCtx.imageSmoothingEnabled = true;
@@ -277,22 +298,22 @@ export async function grabSilentPhotoFrame({
         snapCtx.translate(sw, 0);
         snapCtx.scale(-1, 1);
       }
-      snapCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
+      snapCtx.drawImage(frameSource, frameRect.sx, frameRect.sy, sw, sh, 0, 0, sw, sh);
       rendered = true;
     } else if (
       !useMultiFrame &&
       ispRenderer &&
-      ispRenderer.canRenderDimensions(vw, vh) &&
+      ispRenderer.canRenderDimensions(frameW, frameH) &&
       ispRenderer.canRenderDimensions(sw, sh)
     ) {
       // Fast single-frame GPU path: render directly from <video> and copy out so ispRenderer stays free
       const ok = ispRenderer.render({
-        source: videoEl,
-        srcWidth: vw,
-        srcHeight: vh,
+        source: frameSource,
+        srcWidth: frameW,
+        srcHeight: frameH,
         outWidth: sw,
         outHeight: sh,
-        cropRect,
+        cropRect: frameRect,
         mirror,
         uniforms,
         skipSharpen: false,
@@ -333,8 +354,8 @@ export async function grabSilentPhotoFrame({
       }
 
       if (!rendered) {
-        const source = srcCanvas || videoEl;
-        const srcRect = srcCanvas ? { sx: 0, sy: 0, sw, sh } : cropRect;
+        const source = srcCanvas || frameSource;
+        const srcRect = srcCanvas ? { sx: 0, sy: 0, sw, sh } : frameRect;
         applyCpuIspToCanvas(snapCtx, source, srcRect, sw, sh, mirror, uniforms);
       }
     }
@@ -355,6 +376,7 @@ export async function grabSilentPhotoFrame({
         aspectLabel,
         smartEnhance: Boolean(smartEnhance),
         framesUsed,
+        bestShotFrames: bestFrame ? bestFrame.frames : 0,
       },
     };
   } catch (err) {
@@ -366,6 +388,7 @@ export async function grabSilentPhotoFrame({
       srcCanvas.width = 0;
       srcCanvas.height = 0;
     }
+    bestFrame?.bitmap?.close?.();
   }
 }
 
@@ -402,6 +425,7 @@ export async function encodeSilentPhotoFrame(captured) {
       colorSpace: 'srgb',
       enhanced: meta.smartEnhance,
       framesUsed: meta.framesUsed,
+      bestShotFrames: meta.bestShotFrames || 0,
       savedToPhotos: false,
       blob,
       thumbBlob,

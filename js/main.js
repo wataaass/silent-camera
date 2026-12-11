@@ -26,6 +26,7 @@ import {
 } from './capture.js';
 import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
+import { MotionGate } from './stabilizer.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -116,6 +117,8 @@ const DEFAULT_PREFS = {
   filterId: 'original',
   smartEnhance: false,
   multiFrame: false,
+  stillShutter: false, // 静止待ちシャッター（端末が止まった瞬間に撮影）
+  bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -251,6 +254,7 @@ class QuietCamApp {
       horizonOverlayEl: this.els.horizonOverlay,
       horizonLineEl: this.els.horizonLine,
     });
+    this.motionGate = new MotionGate();
     this.gallery = new GalleryController({
       onLibraryChange: (items) => this._updateGalleryThumb(items),
       onQuickUpdate: (record, count) => this._updateGalleryThumbQuick(record, count),
@@ -338,6 +342,9 @@ class QuietCamApp {
       settingFmt: $('setting-format'),
       settingSmartEnhance: $('setting-smart-enhance'),
       settingMultiFrame: $('setting-multi-frame'),
+      settingBestShot: $('setting-best-shot'),
+      settingStillShutter: $('setting-still-shutter'),
+      stillShutterBtn: $('still-shutter-btn'),
       settingsSensorInfo: $('settings-sensor-info'),
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
@@ -407,7 +414,10 @@ class QuietCamApp {
       }
     });
 
-    // Restore grid / level states
+    // Restore grid / level / still-shutter states
+    if (this.prefs.stillShutter) {
+      this.motionGate.enable({ fromUserGesture: false });
+    }
     this.level.setGridEnabled(this.prefs.gridEnabled);
     if (this.prefs.levelEnabled) {
       this.level.setLevelEnabled(true, { fromUserGesture: false });
@@ -1016,6 +1026,19 @@ class QuietCamApp {
       this._setSmartEnhance(e.target.checked);
     });
 
+    this.els.settingBestShot?.addEventListener('change', (e) => {
+      this.prefs.bestShot = e.target.checked;
+      savePrefs(this.prefs);
+    });
+
+    this.els.settingStillShutter?.addEventListener('change', (e) => {
+      this._setStillShutter(e.target.checked);
+    });
+
+    this.els.stillShutterBtn?.addEventListener('click', () => {
+      this._setStillShutter(!this.prefs.stillShutter);
+    });
+
     this.els.settingMultiFrame.addEventListener('change', (e) => {
       this.prefs.multiFrame = e.target.checked;
       savePrefs(this.prefs);
@@ -1516,6 +1539,10 @@ class QuietCamApp {
     window.addEventListener('pointercancel', releaseShutter);
 
     this.els.shutterBtn.addEventListener('click', () => {
+      // iOS ではジャイロの許可はタップの中でしか求められないので、未取得ならここで求める
+      if (this.prefs.stillShutter && !this.motionGate.hasData) {
+        this.motionGate.enable({ fromUserGesture: true });
+      }
       if (this.mode === 'burst' && startedHoldBurst) {
         startedHoldBurst = false;
         return;
@@ -1596,6 +1623,15 @@ class QuietCamApp {
         await this._saveQueue;
       }
 
+      if (!isBurst && this.prefs.stillShutter && this.mode !== 'video') {
+        this.els.shutterBtn.classList.add('is-waiting-still');
+        try {
+          await this.motionGate.waitForStill();
+        } finally {
+          this.els.shutterBtn.classList.remove('is-waiting-still');
+        }
+      }
+
       const useScreenFlash =
         this.flashMode === 'screen' ||
         (this.flashMode === 'torch' && !this.camera.torchSupported);
@@ -1636,6 +1672,7 @@ class QuietCamApp {
         ispRenderer: this.captureRenderer,
         isDemoMode: this.camera.isDemoMode,
         isBurst,
+        bestShot: this.prefs.bestShot,
       });
 
       if (useScreenFlash) {
@@ -1795,6 +1832,7 @@ class QuietCamApp {
 
     this.els.shutterBtn.dataset.mode = nextMode;
     this.els.trayMicBtn.hidden = nextMode !== 'video';
+    if (this.els.stillShutterBtn) this.els.stillShutterBtn.hidden = nextMode === 'video';
 
     const aspectCfg = this._getCurrentAspectConfig();
     this.els.viewfinder.dataset.aspect = aspectCfg.label;
@@ -1920,6 +1958,38 @@ class QuietCamApp {
     savePrefs(this.prefs);
     this._syncSettingsUI();
     this._syncTrayButtons();
+  }
+
+  async _setStillShutter(on) {
+    if (on) {
+      const ok = await this.motionGate.enable({ fromUserGesture: true });
+      if (!ok) {
+        this.prefs.stillShutter = false;
+        savePrefs(this.prefs);
+        this._syncStillShutterUI();
+        this.showToast('モーションセンサーが使えないため、静止待ちシャッターをオンにできません');
+        return;
+      }
+    } else {
+      this.motionGate.disable();
+    }
+    this.prefs.stillShutter = Boolean(on);
+    savePrefs(this.prefs);
+    this._syncStillShutterUI();
+    this.showToast(
+      this.prefs.stillShutter
+        ? '静止待ちシャッター：オン（端末が止まった瞬間に撮影）'
+        : '静止待ちシャッター：オフ'
+    );
+  }
+
+  _syncStillShutterUI() {
+    const on = Boolean(this.prefs.stillShutter);
+    if (this.els.stillShutterBtn) {
+      this.els.stillShutterBtn.classList.toggle('is-active', on);
+      this.els.stillShutterBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    if (this.els.settingStillShutter) this.els.settingStillShutter.checked = on;
   }
 
   _toggleVideoAudio() {
@@ -2090,6 +2160,8 @@ class QuietCamApp {
     this.els.settingFmt.value = this.prefs.formatPreset;
     this.els.settingSmartEnhance.checked = Boolean(this.prefs.smartEnhance);
     this.els.settingMultiFrame.checked = Boolean(this.prefs.multiFrame);
+    if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
+    this._syncStillShutterUI();
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);
     this.els.settingLevel.checked = Boolean(this.prefs.levelEnabled);
