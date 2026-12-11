@@ -110,7 +110,7 @@ const DEFAULT_PREFS = {
   levelEnabled: false,
   autoDownload: false,
   autoDeleteAfterSave: true, // 保存（共有/DL）後にアプリ内から自動削除。♥お気に入りは保護
-  videoAudio: false,
+  videoAudio: true,
   photoAspect: '4:3', // '4:3' | '16:9' | '1:1'
   timerSec: 0, // 0 | 3 | 10
   filterId: 'original',
