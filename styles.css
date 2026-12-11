@@ -716,6 +716,44 @@ body {
   line-height: 1;
 }
 
+.doc-session {
+  position: absolute;
+  left: 50%;
+  bottom: 62px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 32px);
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #000000;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.doc-session[hidden] {
+  display: none;
+}
+
+.doc-session-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 4px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .zoom-pill-row {
   position: absolute;
   bottom: 14px;
@@ -2042,6 +2080,10 @@ body {
   pointer-events: none;
 }
 
+.lightbox-header-actions [hidden] {
+  display: none;
+}
+
 .lightbox-header-actions {
   display: inline-flex;
   align-items: center;
@@ -2312,4 +2354,66 @@ body {
 .confirm-btn.is-cancel {
   color: var(--accent-yellow);
   border-radius: 16px;
+}
+
+/* OCR / PDF sheet (ギャラリーの上に重ねる) */
+.ocr-modal {
+  z-index: 90;
+}
+
+.ocr-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 18px 18px;
+}
+
+.ocr-status {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.ocr-status.is-error {
+  color: #ff6961;
+}
+
+.ocr-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.ocr-progress-bar {
+  width: 0%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-yellow);
+  transition: width 0.25s ease;
+}
+
+.ocr-text {
+  width: 100%;
+  min-height: 180px;
+  max-height: 38vh;
+  resize: vertical;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.ocr-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ocr-actions > button {
+  flex: 1;
 }

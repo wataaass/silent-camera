@@ -16,8 +16,9 @@ import {
 import { getFilterById } from './filters.js';
 
 export class GalleryController {
-  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems }) {
+  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems, onOcrItems }) {
     this.onLibraryChange = onLibraryChange;
+    this.onOcrItems = onOcrItems;
     this.onExportItems = onExportItems;
     this.onQuickUpdate = onQuickUpdate;
     this.onToast = onToast;
@@ -34,6 +35,7 @@ export class GalleryController {
     this.gridActionsEl = document.getElementById('gallery-grid-actions');
     this.gridShareBtn = document.getElementById('gallery-grid-share-btn');
     this.gridDownloadBtn = document.getElementById('gallery-grid-download-btn');
+    this.gridPdfBtn = document.getElementById('gallery-grid-pdf-btn');
     this.gridDeleteBtn = document.getElementById('gallery-grid-delete-btn');
 
     // Lightbox elements
@@ -42,6 +44,7 @@ export class GalleryController {
     this.lightboxCounterEl = document.getElementById('lightbox-counter');
     this.lightboxInfoBtn = document.getElementById('lightbox-info-btn');
     this.lightboxFavBtn = document.getElementById('lightbox-fav-btn');
+    this.lightboxOcrBtn = document.getElementById('lightbox-ocr-btn');
     this.lightboxStageEl = document.getElementById('lightbox-stage');
     this.lightboxImgEl = document.getElementById('lightbox-img');
     this.lightboxVideoEl = document.getElementById('lightbox-video');
@@ -103,6 +106,21 @@ export class GalleryController {
     this.lightboxBackBtn.addEventListener('click', () => this.closeLightbox());
     this.lightboxInfoBtn.addEventListener('click', () => this.toggleInfoDrawer());
     this.lightboxFavBtn?.addEventListener('click', () => this._toggleFavoriteCurrent());
+    this.lightboxOcrBtn?.addEventListener('click', () => {
+      const item = this.items[this.activeIndex];
+      if (item && item.type !== 'video') this.onOcrItems?.([item]);
+    });
+    this.gridPdfBtn?.addEventListener('click', () => {
+      // 撮った順（古い順）にページを並べる
+      const targets = this.items
+        .filter((i) => this.selectedIds.has(i.id) && i.type !== 'video')
+        .sort((a, b) => a.createdAt - b.createdAt);
+      if (!targets.length) {
+        this.onToast?.('PDF にできるのは写真だけです');
+        return;
+      }
+      this.onOcrItems?.(targets);
+    });
     this.lightboxPrevBtn.addEventListener('click', () => this.stepLightbox(-1));
     this.lightboxNextBtn.addEventListener('click', () => this.stepLightbox(1));
 
@@ -559,6 +577,7 @@ export class GalleryController {
     const count = this.selectedIds.size;
     this.gridShareBtn.disabled = count === 0;
     this.gridDownloadBtn.disabled = count === 0;
+    if (this.gridPdfBtn) this.gridPdfBtn.disabled = count === 0;
     this.gridDeleteBtn.disabled = count === 0;
     this.gridShareBtn.textContent = count > 0 ? `保存 / 共有 (${count})` : '保存 / 共有';
     this.gridDeleteBtn.textContent = count > 0 ? `削除 (${count})` : '削除';
@@ -611,6 +630,7 @@ export class GalleryController {
     this.lightboxPrevBtn.disabled = this.activeIndex <= 0;
     this.lightboxNextBtn.disabled = this.activeIndex >= this.items.length - 1;
     this._syncFavButton();
+    if (this.lightboxOcrBtn) this.lightboxOcrBtn.hidden = item.type === 'video';
 
     const filter = getFilterById(item.filterId);
     const mp = item.width && item.height ? ((item.width * item.height) / 1_000_000).toFixed(1) : '—';

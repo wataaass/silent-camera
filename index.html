@@ -140,6 +140,14 @@
           <button id="qr-result-close" class="qr-result-close" type="button" aria-label="QR の表示を閉じる">×</button>
         </div>
 
+        <div id="doc-session" class="doc-session" hidden>
+          <button id="doc-session-btn" class="doc-session-btn" type="button">
+            <span class="qr-result-tag">PDF</span>
+            <span id="doc-session-text" class="doc-session-text">書類 0ページ</span>
+          </button>
+          <button id="doc-session-clear" class="qr-result-close" type="button" aria-label="書類のページをリセット">×</button>
+        </div>
+
         <div id="zoom-pill-row" class="zoom-pill-row" role="group" aria-label="ズーム倍率">
           <button class="zoom-pill is-active" type="button" data-zoom="1">1×</button>
           <button class="zoom-pill" type="button" data-zoom="2">2</button>
@@ -245,6 +253,7 @@
           <button class="mode-btn is-active" type="button" data-mode="photo">写真</button>
           <button class="mode-btn" type="button" data-mode="square">スクエア</button>
           <button class="mode-btn" type="button" data-mode="burst">連写</button>
+          <button class="mode-btn" type="button" data-mode="document">書類</button>
         </nav>
 
         <button id="flip-camera-btn" class="flip-btn" type="button" aria-label="カメラを反転">
@@ -489,6 +498,7 @@
       <footer id="gallery-grid-actions" class="gallery-bottom-bar" hidden>
         <button id="gallery-grid-share-btn" class="primary-pill-btn" type="button" disabled>保存 / 共有</button>
         <button id="gallery-grid-download-btn" class="secondary-pill-btn" type="button" disabled>DL</button>
+        <button id="gallery-grid-pdf-btn" class="secondary-pill-btn" type="button" disabled>PDF</button>
         <button id="gallery-grid-delete-btn" class="danger-pill-btn" type="button" disabled>削除</button>
       </footer>
 
@@ -503,7 +513,15 @@
                 <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z" />
               </svg>
             </button>
-            <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
+            <button id="lightbox-ocr-btn" class="icon-circle-btn" type="button" aria-label="文字認識・PDF" title="文字認識・PDF">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 3 14 8 19 8" />
+              <line x1="8.5" y1="13" x2="15.5" y2="13" />
+              <line x1="8.5" y1="16.5" x2="13" y2="16.5" />
+            </svg>
+          </button>
+          <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="16" x2="12" y2="12" />
@@ -530,6 +548,29 @@
           <button id="lightbox-download-btn" class="secondary-pill-btn" type="button">保存</button>
           <button id="lightbox-delete-btn" class="danger-pill-btn" type="button">削除</button>
         </footer>
+      </div>
+    </div>
+
+    <!-- OCR / PDF sheet -->
+    <div id="ocr-modal" class="sheet-modal ocr-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ocr-heading">
+      <div class="sheet-panel">
+        <div class="sheet-handle"></div>
+        <header class="sheet-header">
+          <h2 id="ocr-heading">文字認識・PDF</h2>
+          <button id="ocr-close-btn" class="sheet-done-btn" type="button">閉じる</button>
+        </header>
+        <div class="sheet-body ocr-body">
+          <p id="ocr-status" class="ocr-status" aria-live="polite">準備中…</p>
+          <div class="ocr-progress" aria-hidden="true"><div id="ocr-progress-bar" class="ocr-progress-bar"></div></div>
+          <textarea id="ocr-text" class="ocr-text" readonly placeholder="認識した文字がここに表示されます"></textarea>
+          <div class="ocr-actions">
+            <button id="ocr-pdf-btn" class="primary-pill-btn" type="button" disabled>PDFを保存 / 共有</button>
+            <button id="ocr-copy-btn" class="secondary-pill-btn" type="button" disabled>テキストをコピー</button>
+          </div>
+          <p class="settings-hint">
+            ※ 文字認識は端末の中で行い、写真は外部に送りません。初めて使うときだけ、認識用のデータ（数MB）をダウンロードします。PDF は写真の上に透明な文字を重ねたもので、文字の検索やコピーができます。
+          </p>
+        </div>
       </div>
     </div>
 
