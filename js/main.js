@@ -434,11 +434,17 @@ class QuietCamApp {
 
   _registerServiceWorker() {
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
+      const register = () => {
         navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
           // ignore if served without HTTPS / unsupported context
         });
-      });
+      };
+      // 起動処理を待っている間に load が終わっていると登録されないので、その場合はすぐ登録する
+      if (document.readyState === 'complete') {
+        register();
+      } else {
+        window.addEventListener('load', register, { once: true });
+      }
     }
   }
 
@@ -695,7 +701,23 @@ class QuietCamApp {
     }
   }
 
-  async launchCamera({ demo = false } = {}) {
+  /**
+   * カメラ起動は1本ずつ順番に実行する。解像度変更・レンズ変更・復帰などが重なっても、
+   * 前のストリームが止まらずに残らないようにし、待っている間に新しい要求が来たら古い要求は捨てる。
+   */
+  launchCamera(opts = {}) {
+    this._launchSeq = (this._launchSeq || 0) + 1;
+    const seq = this._launchSeq;
+    this._launchChain = (this._launchChain || Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        if (seq !== this._launchSeq) return undefined;
+        return this._launchCameraNow(opts);
+      });
+    return this._launchChain;
+  }
+
+  async _launchCameraNow({ demo = false } = {}) {
     this.els.permOverlay.classList.remove('is-open');
     this._pausedByBackground = false;
     this._stopPreviewLoop();
@@ -1092,6 +1114,16 @@ class QuietCamApp {
     });
 
     this.els.clearAllBtn.addEventListener('click', async () => {
+      const items = this.gallery.items.length ? this.gallery.items : [];
+      const favCount = items.filter((i) => i.favorite).length;
+      const ok = await this.gallery.askConfirm(
+        'ライブラリをすべて削除しますか？',
+        favCount > 0
+          ? `♥ お気に入り ${favCount}件も含めて、アプリ内の写真・動画がすべて削除されます。元に戻せません。`
+          : 'アプリ内の写真・動画がすべて削除されます。元に戻せません。',
+        'すべて削除する'
+      );
+      if (!ok) return;
       await this._saveQueue;
       await clearAllMedia();
       this._optimisticMediaCount = 0;
@@ -1119,7 +1151,9 @@ class QuietCamApp {
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (this.gallery.isOpen()) {
+        if (this.gallery.isConfirmOpen()) {
+          this.gallery.cancelConfirm();
+        } else if (this.gallery.isOpen()) {
           if (this.gallery.activeIndex >= 0) this.gallery.closeLightbox();
           else this.gallery.close();
         } else if (this.els.settingsModal.classList.contains('is-open')) {
@@ -1307,6 +1341,55 @@ class QuietCamApp {
     }, 1100);
   }
 
+  /**
+   * 画面上のタップ位置を、カメラ映像（センサー）上の 0〜1 の座標に直す。
+   * プレビューは object-fit: cover で端が切れているうえ、デジタルズームで中央を拡大しているので、
+   * その分を戻してから渡す（左右反転は setFocusPoint 側で戻す）。
+   */
+  _viewfinderToSensorPoint(clientX, clientY) {
+    const rect = this.els.viewfinder.getBoundingClientRect();
+    let u = (clientX - rect.left) / rect.width;
+    let v = (clientY - rect.top) / rect.height;
+    const dz = this.camera.getDigitalZoom?.() || 1;
+    if (dz > 1.0001) {
+      u = 0.5 + (u - 0.5) / dz;
+      v = 0.5 + (v - 0.5) / dz;
+    }
+    const vw = this.els.video.videoWidth;
+    const vh = this.els.video.videoHeight;
+    if (vw > 0 && vh > 0 && rect.width > 0 && rect.height > 0) {
+      const scale = Math.max(rect.width / vw, rect.height / vh);
+      const dispW = vw * scale;
+      const dispH = vh * scale;
+      u = (u * rect.width + (dispW - rect.width) / 2) / dispW;
+      v = (v * rect.height + (dispH - rect.height) / 2) / dispH;
+    }
+    return { x: Math.min(1, Math.max(0, u)), y: Math.min(1, Math.max(0, v)) };
+  }
+
+  /**
+   * ピンチ中のズームは pointermove ごとに applyConstraints を待たず、
+   * 処理中なら最新の値だけを覚えておき、終わったら最後の値で1回だけ反映する。
+   */
+  _queuePinchZoom(zoom) {
+    this._pendingPinchZoom = zoom;
+    if (this._pinchZoomBusy) return;
+    this._pinchZoomBusy = true;
+    const run = async () => {
+      while (this._pendingPinchZoom != null) {
+        const z = this._pendingPinchZoom;
+        this._pendingPinchZoom = null;
+        try {
+          await this._setZoom(z);
+        } catch {
+          // ignore: 次の値で再試行される
+        }
+      }
+      this._pinchZoomBusy = false;
+    };
+    run();
+  }
+
   async _setZoom(targetZoom) {
     const res = await this.camera.setZoom(targetZoom);
     this._applyPreviewVisuals();
@@ -1413,7 +1496,7 @@ class QuietCamApp {
         const dist = getDistance(pts[0], pts[1]);
         const minZ = this.camera.getMinZoom();
         const nextZoom = Math.max(minZ, Math.min(8.0, pinchStartZoom * (dist / pinchStartDist)));
-        await this._setZoom(nextZoom);
+        this._queuePinchZoom(nextZoom);
         return;
       }
 
@@ -1450,9 +1533,7 @@ class QuietCamApp {
       }
 
       if (activePointers.size === 0 && !movedSignificantly && Date.now() - tapStartTime < 500) {
-        const rect = vf.getBoundingClientRect();
-        const normX = (e.clientX - rect.left) / rect.width;
-        const normY = (e.clientY - rect.top) / rect.height;
+        const { x: normX, y: normY } = this._viewfinderToSensorPoint(e.clientX, e.clientY);
         if (this.camera.aeAfLocked) {
           await this.camera.setAeAfLock(false);
           this.els.aeafBanner.classList.remove('is-visible');
@@ -1552,6 +1633,11 @@ class QuietCamApp {
   }
 
   async _triggerPrimaryShutter() {
+    // 静止待ちの最中にもう一度押したら、待たずにすぐ撮る
+    if (this._stillWaitAbort) {
+      this._stillWaitAbort.abort();
+      return;
+    }
     if (this.countdownActive) {
       this._cancelCountdown();
       return;
@@ -1625,9 +1711,11 @@ class QuietCamApp {
 
       if (!isBurst && this.prefs.stillShutter && this.mode !== 'video') {
         this.els.shutterBtn.classList.add('is-waiting-still');
+        this._stillWaitAbort = new AbortController();
         try {
-          await this.motionGate.waitForStill();
+          await this.motionGate.waitForStill({ signal: this._stillWaitAbort.signal });
         } finally {
+          this._stillWaitAbort = null;
           this.els.shutterBtn.classList.remove('is-waiting-still');
         }
       }
@@ -1764,13 +1852,27 @@ class QuietCamApp {
         this.els.recTimerPill.classList.remove('is-visible');
         this.els.app.classList.remove('is-recording-active');
         if (record) {
-          await saveMediaItem(record);
+          try {
+            await saveMediaItem(record);
+          } catch (err) {
+            // アプリ内に保存できなくても動画を失わないよう、その場でダウンロードする
+            downloadMediaItem(record);
+            this.showToast(
+              `${err?.message || '動画をアプリ内に保存できませんでした'}（動画はダウンロードしました）`
+            );
+            return;
+          }
           if (this.prefs.autoDownload) {
             downloadMediaItem(record);
           }
           await this.gallery.notifyItemAdded(record);
           this.showToast(`無音ビデオを保存しました (${formatDuration(record.durationMs)})`);
         }
+      } catch (err) {
+        this.els.shutterBtn.classList.remove('is-recording');
+        this.els.recTimerPill.classList.remove('is-visible');
+        this.els.app.classList.remove('is-recording-active');
+        this.showToast(err?.message || '録画の停止に失敗しました');
       } finally {
         this.els.shutterBtn.disabled = false;
       }

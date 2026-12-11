@@ -717,7 +717,26 @@ export class GalleryController {
     this.onToast?.(`${ids.length}件を削除しました`);
   }
 
-  _askConfirm(title, desc) {
+  askConfirm(title, desc, okLabel) {
+    return this._askConfirm(title, desc, okLabel);
+  }
+
+  isConfirmOpen() {
+    return this.confirmOverlayEl.classList.contains('is-open');
+  }
+
+  cancelConfirm() {
+    this._resolveConfirm(false);
+  }
+
+  _askConfirm(title, desc, okLabel = '削除する') {
+    // 前の確認がまだ開いていたら「キャンセル」で閉じてから新しい確認を出す
+    if (this._confirmResolver) {
+      const prev = this._confirmResolver;
+      this._confirmResolver = null;
+      prev(false);
+    }
+    this.confirmOkBtn.textContent = okLabel;
     this.confirmTitleEl.textContent = title;
     this.confirmDescEl.textContent = desc;
     this.confirmOverlayEl.classList.add('is-open');

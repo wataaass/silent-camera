@@ -5,6 +5,20 @@ const BLOB_STORE_NAME = 'media_blobs';
 
 let dbPromise = null;
 
+/**
+ * トランザクション失敗時のエラー。容量超過（QuotaExceededError）では abort だけが届くので、
+ * onabort でも必ず reject して保存キューが止まらないようにする。
+ */
+function txFailure(tx) {
+  const err = tx.error;
+  if (err && err.name === 'QuotaExceededError') {
+    const e = new Error('端末の空き容量が足りないため保存できませんでした。不要な写真・動画を削除してください');
+    e.name = 'QuotaExceededError';
+    return e;
+  }
+  return err || new Error('保存処理が中断されました');
+}
+
 export function initDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
@@ -41,7 +55,8 @@ export async function saveMediaItem(record) {
       tx.objectStore(BLOB_STORE_NAME).put({ id: record.id, blob });
     }
     tx.oncomplete = () => resolve(record);
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
@@ -100,7 +115,8 @@ export async function getMediaBlob(id) {
     };
 
     tx.oncomplete = () => resolve(resultBlob);
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
@@ -133,7 +149,8 @@ export async function getMediaBlobsBatch(ids) {
     }
 
     tx.oncomplete = () => resolve(blobMap);
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
@@ -181,7 +198,8 @@ export async function getMediaItem(id) {
         blob: blobRec?.blob || metaRec.blob || null,
       });
     };
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
@@ -207,7 +225,8 @@ export async function markMediaSaved(ids) {
     }
 
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
@@ -226,7 +245,8 @@ export async function setMediaFavorite(id, favorite) {
       }
     };
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
@@ -242,7 +262,8 @@ export async function deleteMediaItems(ids) {
       blobStore.delete(id);
     }
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
@@ -253,7 +274,8 @@ export async function clearAllMedia() {
     tx.objectStore(STORE_NAME).clear();
     tx.objectStore(BLOB_STORE_NAME).clear();
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
   });
 }
 
