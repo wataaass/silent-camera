@@ -11,6 +11,7 @@ import {
   saveMediaItem,
   getStorageSummary,
   clearAllMedia,
+  deleteMediaItems,
   downloadMediaItem,
   formatBytes,
   formatDuration,
@@ -108,7 +109,8 @@ const DEFAULT_PREFS = {
   gridEnabled: false,
   levelEnabled: false,
   autoDownload: false,
-  videoAudio: false,
+  autoDeleteAfterSave: true, // 保存（共有/DL）後にアプリ内から自動削除。♥お気に入りは保護
+  videoAudio: true,
   photoAspect: '4:3', // '4:3' | '16:9' | '1:1'
   timerSec: 0, // 0 | 3 | 10
   filterId: 'original',
@@ -253,6 +255,7 @@ class QuietCamApp {
       onLibraryChange: (items) => this._updateGalleryThumb(items),
       onQuickUpdate: (record, count) => this._updateGalleryThumbQuick(record, count),
       onToast: (msg) => this.showToast(msg),
+      onExportItems: (items) => this._handleExportItems(items),
     });
   }
 
@@ -340,6 +343,7 @@ class QuietCamApp {
       settingGrid: $('setting-grid'),
       settingLevel: $('setting-level'),
       settingAutoDl: $('setting-auto-download'),
+      settingAutoDelete: $('setting-auto-delete'),
       settingVideoAudio: $('setting-video-audio'),
       settingLensRow: $('setting-lens-row'),
       settingLensSelect: $('setting-lens-select'),
@@ -1045,6 +1049,11 @@ class QuietCamApp {
 
     this.els.settingAutoDl.addEventListener('change', (e) => {
       this.prefs.autoDownload = e.target.checked;
+      savePrefs(this.prefs);
+    });
+
+    this.els.settingAutoDelete?.addEventListener('change', (e) => {
+      this.prefs.autoDeleteAfterSave = e.target.checked;
       savePrefs(this.prefs);
     });
 
@@ -2039,6 +2048,30 @@ class QuietCamApp {
     this._updateGalleryThumbQuick(items[0], items.length);
   }
 
+  /**
+   * ギャラリーから保存（共有 / ダウンロード）した後の処理。
+   * 「保存後にアプリ内から自動削除」が ON なら、書き出した項目のうち
+   * ♥お気に入り以外をアプリ内ライブラリから削除する。
+   * @returns {Promise<{deleted: number, kept: number}>}
+   */
+  async _handleExportItems(items) {
+    const exported = (items || []).filter((i) => i && i.id);
+    if (!this.prefs.autoDeleteAfterSave || exported.length === 0) {
+      return { deleted: 0, kept: 0 };
+    }
+    // 書き出し時のスナップショットではなく、最新の ♥ 状態で判定する
+    const latest = new Map(this.gallery.items.map((i) => [i.id, i]));
+    const kept = exported.filter((i) => (latest.get(i.id) || i).favorite);
+    const deleteIds = exported.filter((i) => !(latest.get(i.id) || i).favorite).map((i) => i.id);
+    if (deleteIds.length === 0) {
+      return { deleted: 0, kept: kept.length };
+    }
+    await this._saveQueue;
+    await deleteMediaItems(deleteIds);
+    await this.gallery.syncAfterRemoval();
+    return { deleted: deleteIds.length, kept: kept.length };
+  }
+
   async openSettings() {
     this._syncSettingsUI();
     this._updateSensorInfo();
@@ -2061,6 +2094,9 @@ class QuietCamApp {
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);
     this.els.settingLevel.checked = Boolean(this.prefs.levelEnabled);
     this.els.settingAutoDl.checked = Boolean(this.prefs.autoDownload);
+    if (this.els.settingAutoDelete) {
+      this.els.settingAutoDelete.checked = Boolean(this.prefs.autoDeleteAfterSave);
+    }
     this.els.settingVideoAudio.checked = Boolean(this.prefs.videoAudio);
     this._updateQualityBadge();
     this._syncTrayButtons();

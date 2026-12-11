@@ -31,6 +31,7 @@ export async function saveMediaItem(record) {
   const meta = {
     ...rest,
     savedToPhotos: Boolean(record.savedToPhotos),
+    favorite: Boolean(record.favorite),
   };
 
   return new Promise((resolve, reject) => {
@@ -205,6 +206,25 @@ export async function markMediaSaved(ids) {
       };
     }
 
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function setMediaFavorite(id, favorite) {
+  if (!id) return;
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const rec = req.result;
+      if (rec) {
+        rec.favorite = Boolean(favorite);
+        store.put(rec);
+      }
+    };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

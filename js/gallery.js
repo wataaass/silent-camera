@@ -5,6 +5,7 @@ import {
   getMediaBlob,
   hydrateMediaItems,
   markMediaSaved,
+  setMediaFavorite,
   shareMediaItems,
   downloadMediaItem,
   formatBytes,
@@ -15,8 +16,9 @@ import {
 import { getFilterById } from './filters.js';
 
 export class GalleryController {
-  constructor({ onLibraryChange, onQuickUpdate, onToast }) {
+  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems }) {
     this.onLibraryChange = onLibraryChange;
+    this.onExportItems = onExportItems;
     this.onQuickUpdate = onQuickUpdate;
     this.onToast = onToast;
 
@@ -39,6 +41,7 @@ export class GalleryController {
     this.lightboxBackBtn = document.getElementById('lightbox-back-btn');
     this.lightboxCounterEl = document.getElementById('lightbox-counter');
     this.lightboxInfoBtn = document.getElementById('lightbox-info-btn');
+    this.lightboxFavBtn = document.getElementById('lightbox-fav-btn');
     this.lightboxStageEl = document.getElementById('lightbox-stage');
     this.lightboxImgEl = document.getElementById('lightbox-img');
     this.lightboxVideoEl = document.getElementById('lightbox-video');
@@ -91,6 +94,7 @@ export class GalleryController {
 
     this.lightboxBackBtn.addEventListener('click', () => this.closeLightbox());
     this.lightboxInfoBtn.addEventListener('click', () => this.toggleInfoDrawer());
+    this.lightboxFavBtn?.addEventListener('click', () => this._toggleFavoriteCurrent());
     this.lightboxPrevBtn.addEventListener('click', () => this.stepLightbox(-1));
     this.lightboxNextBtn.addEventListener('click', () => this.stepLightbox(1));
 
@@ -276,6 +280,93 @@ export class GalleryController {
     return savedBadge;
   }
 
+  _createFavBadgeEl() {
+    const favBadge = document.createElement('span');
+    favBadge.className = 'gallery-fav-badge';
+    favBadge.title = 'お気に入り（自動削除されません）';
+    favBadge.textContent = '♥';
+    return favBadge;
+  }
+
+  _syncFavButton() {
+    if (!this.lightboxFavBtn) return;
+    const item = this.items[this.activeIndex];
+    const on = Boolean(item?.favorite);
+    this.lightboxFavBtn.classList.toggle('is-active', on);
+    this.lightboxFavBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    this.lightboxFavBtn.setAttribute('aria-label', on ? 'お気に入りを解除' : 'お気に入りに追加');
+  }
+
+  async _toggleFavoriteCurrent() {
+    const item = this.items[this.activeIndex];
+    if (!item) return;
+    const next = !item.favorite;
+    await setMediaFavorite(item.id, next);
+    item.favorite = next;
+    this._syncFavButton();
+    const cell = this.gridEl.querySelector(`.gallery-cell[data-id="${CSS.escape(item.id)}"]`);
+    if (cell) {
+      cell.querySelector('.gallery-fav-badge')?.remove();
+      if (next) cell.appendChild(this._createFavBadgeEl());
+    }
+    this.onToast?.(next ? '♥ お気に入りに追加（自動削除されません）' : 'お気に入りを解除しました');
+  }
+
+  /**
+   * Called after items were exported (shared / downloaded). Marks them saved,
+   * lets the app run post-export handling (auto-delete), then shows one toast.
+   */
+  async _finishExport(items, message) {
+    await this._markSavedAndRefresh(items);
+    let result = null;
+    if (typeof this.onExportItems === 'function') {
+      try {
+        result = await this.onExportItems(items);
+      } catch (err) {
+        console.warn('post-export handling failed', err);
+      }
+    }
+    let text = message || '';
+    if (result && result.deleted > 0) {
+      const keptNote = result.kept > 0 ? `（♥ ${result.kept}件は残しました）` : '';
+      text = `${text ? `${text} · ` : ''}アプリ内から${result.deleted}件を削除${keptNote}`;
+    }
+    if (text) this.onToast?.(text);
+  }
+
+  /** Re-sync grid / lightbox / selection after items were removed outside the gallery. */
+  async syncAfterRemoval() {
+    const lightboxOpen = this.activeIndex >= 0;
+    const activeId = lightboxOpen ? this.items[this.activeIndex]?.id : null;
+    const prevIndex = this.activeIndex;
+    this.items = await listMediaItems();
+    const liveIds = new Set(this.items.map((i) => i.id));
+    for (const id of Array.from(this.selectedIds)) {
+      if (!liveIds.has(id)) this.selectedIds.delete(id);
+    }
+    if (this.selectMode && this.items.length === 0) this.selectMode = false;
+    this._renderGrid();
+    this._updateUnsavedBar();
+    if (typeof this.onLibraryChange === 'function') {
+      this.onLibraryChange(this.items);
+    }
+    if (!lightboxOpen) return;
+    if (this.items.length === 0) {
+      this.closeLightbox();
+      return;
+    }
+    if (activeId && liveIds.has(activeId)) {
+      this.activeIndex = this.items.findIndex((i) => i.id === activeId);
+      this._syncFavButton();
+      this.lightboxCounterEl.textContent = `${this.activeIndex + 1} / ${this.items.length}`;
+      this.lightboxPrevBtn.disabled = this.activeIndex <= 0;
+      this.lightboxNextBtn.disabled = this.activeIndex >= this.items.length - 1;
+      return;
+    }
+    this.activeIndex = Math.min(prevIndex, this.items.length - 1);
+    await this._renderLightboxItem();
+  }
+
   async _markSavedAndRefresh(items) {
     const ids = (items || []).map((i) => i?.id).filter(Boolean);
     if (!ids.length) return;
@@ -327,6 +418,10 @@ export class GalleryController {
 
       if (item.savedToPhotos) {
         cell.appendChild(this._createSavedBadgeEl());
+      }
+
+      if (item.favorite) {
+        cell.appendChild(this._createFavBadgeEl());
       }
 
       if (item.type === 'video') {
@@ -465,6 +560,7 @@ export class GalleryController {
     this.lightboxCounterEl.textContent = `${this.activeIndex + 1} / ${this.items.length}`;
     this.lightboxPrevBtn.disabled = this.activeIndex <= 0;
     this.lightboxNextBtn.disabled = this.activeIndex >= this.items.length - 1;
+    this._syncFavButton();
 
     const filter = getFilterById(item.filterId);
     const mp = item.width && item.height ? ((item.width * item.height) / 1_000_000).toFixed(1) : '—';
@@ -525,8 +621,7 @@ export class GalleryController {
   async _shareItemsOrFallback(items) {
     const res = await shareMediaItems(items);
     if (res.ok) {
-      await this._markSavedAndRefresh(res.hydrated || items);
-      this.onToast?.('共有メニューを開きました（「画像を保存」でカメラロールに保存できます）');
+      await this._finishExport(res.hydrated || items, '共有しました');
       return;
     }
     if (res.aborted) return;
@@ -537,13 +632,10 @@ export class GalleryController {
     valid.forEach((item, i) => {
       setTimeout(() => downloadMediaItem(item), i * 180);
     });
-    if (valid.length) {
-      await this._markSavedAndRefresh(valid);
-    }
+    if (!valid.length) return;
     const dummy = valid.map((item) => new File([item.blob], item.filename, { type: item.mimeType }));
-    if (dummy.length && !canShareFiles(dummy)) {
-      this.onToast?.('この環境では共有メニュー非対応のため直接ダウンロードしました');
-    }
+    const note = !canShareFiles(dummy) ? 'この環境では共有メニュー非対応のため直接ダウンロードしました' : '';
+    await this._finishExport(valid, note);
   }
 
   async _shareCurrent() {
@@ -568,8 +660,7 @@ export class GalleryController {
     const blob = this._activeBlob || item.blob || (await getMediaBlob(item.id));
     if (!blob) return;
     downloadMediaItem({ ...item, blob });
-    await this._markSavedAndRefresh([item]);
-    this.onToast?.(`${item.filename} を保存しました`);
+    await this._finishExport([item], `${item.filename} を保存しました`);
   }
 
   async _deleteCurrent() {
@@ -605,10 +696,8 @@ export class GalleryController {
     hydrated.forEach((item, i) => {
       setTimeout(() => downloadMediaItem(item), i * 180);
     });
-    if (hydrated.length) {
-      await this._markSavedAndRefresh(hydrated);
-    }
-    this.onToast?.(`${hydrated.length}件のダウンロードを開始しました`);
+    if (!hydrated.length) return;
+    await this._finishExport(hydrated, `${hydrated.length}件のダウンロードを開始しました`);
   }
 
   async _deleteSelected() {

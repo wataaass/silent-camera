@@ -1899,6 +1899,32 @@ body {
   height: 11px;
 }
 
+.gallery-fav-badge {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  font-size: 13px;
+  line-height: 1;
+  color: #ff375f;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.lightbox-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lightbox-fav-btn.is-active {
+  color: #ff375f;
+  border-color: rgba(255, 55, 95, 0.55);
+}
+
+.lightbox-fav-btn.is-active svg {
+  fill: currentColor;
+}
+
 .gallery-check {
   position: absolute;
   top: 6px;
