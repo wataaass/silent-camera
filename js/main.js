@@ -364,6 +364,11 @@ class QuietCamApp {
       docSessionBtn: $('doc-session-btn'),
       docSessionText: $('doc-session-text'),
       docSessionClear: $('doc-session-clear'),
+      updateNotice: $('update-notice'),
+      updateCloseBtn: $('update-close-btn'),
+      settingsVersion: $('settings-version'),
+      settingsUpdateCheckBtn: $('settings-update-check-btn'),
+      settingsUpdateStatus: $('settings-update-status'),
       ocrModal: $('ocr-modal'),
       ocrCloseBtn: $('ocr-close-btn'),
       ocrStatus: $('ocr-status'),
@@ -442,6 +447,7 @@ class QuietCamApp {
 
     this._setupQrScanner();
     this._setupOcr();
+    this._setupUpdateCheck();
 
     // Restore grid / level / still-shutter states
     if (this.prefs.stillShutter) {
@@ -464,7 +470,8 @@ class QuietCamApp {
   _registerServiceWorker() {
     if ('serviceWorker' in navigator) {
       const register = () => {
-        navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+        // version.js の変更も確実に拾えるよう、HTTP キャッシュを使わずに更新を確かめる
+        navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {
           // ignore if served without HTTPS / unsupported context
         });
       };
@@ -475,6 +482,69 @@ class QuietCamApp {
         window.addEventListener('load', register, { once: true });
       }
     }
+  }
+
+  // ---------- 新しいバージョンのお知らせ ----------
+
+  _setupUpdateCheck() {
+    this._appVersion = String(self.QUIETCAM_VERSION || '');
+    this._updateDismissed = null;
+    this._lastUpdateCheck = 0;
+    this.els.settingsVersion.textContent = this._appVersion || '不明';
+    this.els.updateCloseBtn.addEventListener('click', () => {
+      this._updateDismissed = this._latestVersion;
+      this.els.updateNotice.hidden = true;
+    });
+    this.els.settingsUpdateCheckBtn.addEventListener('click', () => this._checkForUpdate({ manual: true }));
+    // ホーム画面のアプリは、閉じずに戻ってくることが多いので、戻ったときにも確かめる
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this._checkForUpdate();
+    });
+    window.setTimeout(() => this._checkForUpdate(), 4000);
+    window.setInterval(() => this._checkForUpdate(), 60 * 60 * 1000);
+  }
+
+  /** 設定の「新しいバージョンを確認」の下に、結果を小さく書く */
+  _setUpdateStatus(text) {
+    this.els.settingsUpdateStatus.textContent = text;
+    this.els.settingsUpdateStatus.hidden = !text;
+  }
+
+  async _checkForUpdate({ manual = false } = {}) {
+    if (manual) this._setUpdateStatus('確認中…');
+    const now = Date.now();
+    if (!manual && now - this._lastUpdateCheck < 10 * 60 * 1000) return;
+    this._lastUpdateCheck = now;
+    let latest = null;
+    try {
+      const res = await fetch(`./js/version.js?check=${now}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(String(res.status));
+      const text = await res.text();
+      latest = { version: /QUIETCAM_VERSION\s*=\s*'([^']+)'/.exec(text)?.[1] || '' };
+    } catch {
+      if (manual) this._setUpdateStatus('確認できませんでした。ネット接続を確かめてください');
+      return;
+    }
+    const current = Number(this._appVersion);
+    const next = Number(latest.version);
+    const isNewer =
+      Number.isFinite(current) && Number.isFinite(next) ? next > current : latest.version && latest.version !== this._appVersion;
+    if (!isNewer) {
+      if (manual) this._setUpdateStatus('最新のバージョンです');
+      return;
+    }
+    this._latestVersion = latest.version;
+    // Service Worker（オフライン用のキャッシュ）も新しい版に入れ替えておく
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration?.();
+      await reg?.update();
+    } catch {
+      // 入れ替えに失敗しても、開き直せばネットから新しい版を読み込む
+    }
+    if (manual) this._setUpdateStatus('');
+    if (!manual && this._updateDismissed === latest.version) return;
+    this.els.updateNotice.hidden = false;
+    if (manual) this.closeSettings();
   }
 
   _setupPwaInstallPrompt() {

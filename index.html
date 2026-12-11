@@ -268,6 +268,13 @@
     <!-- Floating Apple Toast -->
     <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
 
+    <!-- 新しいバージョンのお知らせ -->
+    <div id="update-notice" class="update-notice" role="status" aria-live="polite" hidden>
+      <p class="update-notice-text">新しい版を取り込みました。アプリを開き直すと反映されます。</p>
+      <button id="update-close-btn" class="update-notice-close" type="button" aria-label="お知らせを閉じる">×</button>
+    </div>
+    </div>
+
     <!-- Settings Bottom Sheet -->
     <div id="settings-modal" class="sheet-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
       <div class="sheet-panel">
@@ -448,6 +455,14 @@
                 <span>アプリ内保存容量</span>
                 <strong id="settings-storage-info" class="settings-meta">0件（0 B）</strong>
               </div>
+              <div class="settings-row">
+                <span>アプリのバージョン</span>
+                <strong id="settings-version" class="settings-meta">-</strong>
+              </div>
+              <button id="settings-update-check-btn" class="settings-action-btn" type="button">
+                新しいバージョンを確認
+              </button>
+              <p id="settings-update-status" class="settings-update-status" role="status" aria-live="polite" hidden></p>
               <button id="settings-clear-all-btn" class="settings-action-btn is-danger" type="button">
                 保存済みメディアをすべて削除
               </button>
@@ -587,6 +602,7 @@
     </div>
   </div>
 
+  <script src="./js/version.js"></script>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

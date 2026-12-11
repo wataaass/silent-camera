@@ -1,4 +1,6 @@
-const CACHE_NAME = 'quietcam-shell-v16';
+importScripts('./js/version.js');
+
+const CACHE_NAME = `quietcam-shell-v${self.QUIETCAM_VERSION}`;
 
 const PRECACHE_URLS = [
   './',
@@ -9,6 +11,7 @@ const PRECACHE_URLS = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/favicon-32.png',
+  './js/version.js',
   './js/isp.js',
   './js/filters.js',
   './js/storage.js',
@@ -49,6 +52,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // 更新の確認（?check=）は毎回ネットから取り、キャッシュに残さない
+  if (url.searchParams.has('check')) return;
 
   const isMutableAsset =
     request.mode === 'navigate' ||
