@@ -29,6 +29,17 @@ const ASSETS = {
     sha256: '5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634',
     size: 21159378,
   },
+  // 高精度（設定でオンにしたときだけ使う）
+  detMedium: {
+    url: 'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx/resolve/61323801669c338b7891481ec7bac61ce31b576a/inference.onnx',
+    sha256: 'eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1',
+    size: 62032837,
+  },
+  recMedium: {
+    url: 'https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/50c7eacafc52fa7bcf4194e8cd08e46f8558504b/inference.onnx',
+    sha256: '9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba',
+    size: 76554979,
+  },
 };
 const DICT_URL = new URL('./vendor/ppocr/ppocrv6_small_dict.txt', import.meta.url).href;
 
@@ -192,12 +203,35 @@ function wrapOrt(excluded) {
 }
 
 let enginePromise = null;
+// 画面側から 'configure' で変えられる設定。エンジンを作る前に決める
+// model: 'small' | 'medium'、threads: 1 にすると複数スレッドを使わない（うまく動かなかったときの戻り先）
+let config = { model: 'small' };
+
+/** 使うスレッドの数。ページが cross-origin isolated のときだけ複数にできる */
+function threadCount() {
+  if (Number.isInteger(config.threads) && config.threads > 0) return config.threads;
+  if (!self.crossOriginIsolated) return 1;
+  const cores = Number(self.navigator?.hardwareConcurrency) || 1;
+  return Math.max(1, Math.min(4, cores));
+}
+
+/**
+ * 認識の入力幅を行ごとに決める。
+ * ライブラリは「いちばん長い行」の幅に全部の行をそろえて余白を足すので、
+ * 長い行が1本あると短い行まで何倍も計算することになる。
+ */
+function usePerLineWidth(service) {
+  const rec = service?.recognitionService;
+  if (!rec || typeof rec.calculateBatchMaxWhRatio !== 'function') return;
+  rec.calculateBatchMaxWhRatio = (_boxes, options) => options.imageWidth / options.imageHeight;
+}
 
 function initEngine() {
   if (!enginePromise) {
     enginePromise = (async () => {
       const cache = await openCache();
-      const list = [ASSETS.wasm, ASSETS.det, ASSETS.rec];
+      const medium = config.model === 'medium';
+      const list = [ASSETS.wasm, medium ? ASSETS.detMedium : ASSETS.det, medium ? ASSETS.recMedium : ASSETS.rec];
       const total = list.reduce((s, a) => s + a.size, 0);
       const loaded = list.map(() => 0);
       let lastSent = 0;
@@ -222,17 +256,19 @@ function initEngine() {
       ]);
 
       ort.env.wasm.wasmBinary = wasm;
-      ort.env.wasm.numThreads = 1; // GitHub Pages では複数スレッドを使えない
+      // 複数スレッドは、Service Worker がページを cross-origin isolated にしたときだけ使える
+      ort.env.wasm.numThreads = threadCount();
       ort.env.wasm.proxy = false;
 
       const dictionary = parseRecognitionDictionary(dictText);
       const service = await PaddleOcrService.createInstance({
         ort: wrapOrt(buildExcludedClasses(dictionary)),
-        modelPreset: 'PP-OCRv6_small',
+        modelPreset: medium ? 'PP-OCRv6_medium' : 'PP-OCRv6_small',
         detection: { modelBuffer: det, ...DETECTION_OPTIONS },
         recognition: { modelBuffer: rec, charactersDictionary: dictionary },
       });
-      post({ type: 'progress', status: 'ready', progress: 1 });
+      usePerLineWidth(service);
+      post({ type: 'progress', status: 'ready', progress: 1, threads: ort.env.wasm.numThreads });
       return service;
     })().catch((err) => {
       enginePromise = null;
@@ -285,7 +321,10 @@ async function recognize({ width, height, buffer }) {
 self.onmessage = async (e) => {
   const msg = e.data || {};
   try {
-    if (msg.type === 'init') {
+    if (msg.type === 'configure') {
+      if (!enginePromise) config = { ...config, ...(msg.options || {}) };
+      post({ type: 'done', id: msg.id });
+    } else if (msg.type === 'init') {
       await initEngine();
       post({ type: 'done', id: msg.id });
     } else if (msg.type === 'recognize') {

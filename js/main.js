@@ -124,6 +124,7 @@ const DEFAULT_PREFS = {
   stillShutter: false, // 静止待ちシャッター（端末が止まった瞬間に撮影）
   bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
   qrScan: true, // 写真モードで QR コードを読み取って表示する
+  ocrAccurate: false, // 文字認識の高精度モード（大きいモデル PP-OCRv6 medium を使う）
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -269,7 +270,7 @@ class QuietCamApp {
       onExportItems: (items) => this._handleExportItems(items),
       onOcrItems: (items) => this._openOcrForItems(items),
     });
-    this.ocr = new OcrEngine();
+    this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small' });
     this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
 
@@ -356,6 +357,7 @@ class QuietCamApp {
       settingStillShutter: $('setting-still-shutter'),
       stillShutterBtn: $('still-shutter-btn'),
       settingQrScan: $('setting-qr-scan'),
+      settingOcrAccurate: $('setting-ocr-accurate'),
       qrResult: $('qr-result'),
       qrResultBtn: $('qr-result-btn'),
       qrResultText: $('qr-result-text'),
@@ -469,6 +471,19 @@ class QuietCamApp {
 
   _registerServiceWorker() {
     if ('serviceWorker' in navigator) {
+      // 初めて開いたときは Service Worker がまだ付いておらず、文字認識を複数スレッドで動かせない
+      // （cross-origin isolated にならない）。Service Worker が付いたら1回だけ読み込み直す
+      if (!navigator.serviceWorker.controller && !self.crossOriginIsolated) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          try {
+            if (sessionStorage.getItem('quietcam-isolation-reload')) return;
+            sessionStorage.setItem('quietcam-isolation-reload', '1');
+          } catch {
+            return; // 印を残せないときは、読み込み直しを繰り返さないよう何もしない
+          }
+          window.location.reload();
+        }, { once: true });
+      }
       const register = () => {
         // version.js の変更も確実に拾えるよう、HTTP キャッシュを使わずに更新を確かめる
         navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {
@@ -1156,6 +1171,12 @@ class QuietCamApp {
       this.prefs.qrScan = e.target.checked;
       savePrefs(this.prefs);
       if (!this.prefs.qrScan) this._hideQrResult();
+    });
+
+    this.els.settingOcrAccurate?.addEventListener('change', (e) => {
+      this.prefs.ocrAccurate = e.target.checked;
+      savePrefs(this.prefs);
+      this.ocr?.setModel(this.prefs.ocrAccurate ? 'medium' : 'small');
     });
 
     this.els.settingStillShutter?.addEventListener('change', (e) => {
@@ -2059,7 +2080,9 @@ class QuietCamApp {
     if (nextMode === 'document' && this.ocr) {
       if (!this.ocr.isReady && !this._docHinted) {
         this._docHinted = true;
-        this.showToast('書類モード：撮るとすぐ文字認識します（初回は認識データ 約46MB を読み込みます）');
+        this.showToast(
+          `書類モード：撮るとすぐ文字認識します（初回は認識データ 約${this.ocr.model === 'medium' ? 150 : 46}MB を読み込みます）`
+        );
       }
       // 先に読み込んでおき、撮ってすぐ認識を始められるようにする
       this.ocr.warmUp().catch(() => {});
@@ -2629,6 +2652,7 @@ class QuietCamApp {
     this.els.settingMultiFrame.checked = Boolean(this.prefs.multiFrame);
     if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
     if (this.els.settingQrScan) this.els.settingQrScan.checked = Boolean(this.prefs.qrScan);
+    if (this.els.settingOcrAccurate) this.els.settingOcrAccurate.checked = Boolean(this.prefs.ocrAccurate);
     this._syncStillShutterUI();
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);
