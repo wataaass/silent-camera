@@ -630,9 +630,15 @@ export class VideoRecorderController {
 
     this.chunks = [];
     try {
-      this.recorder = new MediaRecorder(outputStream, options);
-    } catch {
-      this.recorder = new MediaRecorder(outputStream, mimeType ? { mimeType } : undefined);
+      try {
+        this.recorder = new MediaRecorder(outputStream, options);
+      } catch {
+        this.recorder = new MediaRecorder(outputStream, mimeType ? { mimeType } : undefined);
+      }
+    } catch (err) {
+      // 録画を始められなかったときは「録画中」のまま固まらないように後片付けする
+      this._abortStart();
+      throw err;
     }
 
     this.recorder.ondataavailable = (ev) => {
@@ -652,7 +658,12 @@ export class VideoRecorderController {
     };
 
     this.startTime = Date.now();
-    this.recorder.start(500);
+    try {
+      this.recorder.start(500);
+    } catch (err) {
+      this._abortStart();
+      throw err;
+    }
 
     if (typeof onTick === 'function') {
       onTick(0);
@@ -660,6 +671,31 @@ export class VideoRecorderController {
         onTick(Date.now() - this.startTime);
       }, 250);
     }
+  }
+
+  _abortStart() {
+    this.recording = false;
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+    if (this._canvasStream) {
+      this._canvasStream.getTracks().forEach((t) => t.stop());
+      this._canvasStream = null;
+    }
+    if (this._audioStream) {
+      this._audioStream.getTracks().forEach((t) => t.stop());
+      this._audioStream = null;
+    }
+    if (this._canvas) {
+      this._canvas.width = 0;
+      this._canvas.height = 0;
+      this._canvas = null;
+    }
+    this.recorder = null;
+    this.chunks = [];
+    this._thumbBlob = null;
+    this._liveParams = null;
   }
 
   updateLiveParams(params) {

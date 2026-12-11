@@ -27,6 +27,7 @@ import {
 import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
+import { QrScanner, toSafeHttpUrl } from './qr.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -119,6 +120,7 @@ const DEFAULT_PREFS = {
   multiFrame: false,
   stillShutter: false, // 静止待ちシャッター（端末が止まった瞬間に撮影）
   bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
+  qrScan: true, // 写真モードで QR コードを読み取って表示する
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -255,6 +257,8 @@ class QuietCamApp {
       horizonLineEl: this.els.horizonLine,
     });
     this.motionGate = new MotionGate();
+    // 許可済みの端末では起動後に最初の値が届いた時点で「許可待ち」表示を消す
+    this.motionGate.onFirstData = () => this._syncStillShutterUI();
     this.gallery = new GalleryController({
       onLibraryChange: (items) => this._updateGalleryThumb(items),
       onQuickUpdate: (record, count) => this._updateGalleryThumbQuick(record, count),
@@ -345,6 +349,11 @@ class QuietCamApp {
       settingBestShot: $('setting-best-shot'),
       settingStillShutter: $('setting-still-shutter'),
       stillShutterBtn: $('still-shutter-btn'),
+      settingQrScan: $('setting-qr-scan'),
+      qrResult: $('qr-result'),
+      qrResultBtn: $('qr-result-btn'),
+      qrResultText: $('qr-result-text'),
+      qrResultClose: $('qr-result-close'),
       settingsSensorInfo: $('settings-sensor-info'),
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
@@ -414,6 +423,8 @@ class QuietCamApp {
       }
     });
 
+    this._setupQrScanner();
+
     // Restore grid / level / still-shutter states
     if (this.prefs.stillShutter) {
       this.motionGate.enable({ fromUserGesture: false });
@@ -434,11 +445,17 @@ class QuietCamApp {
 
   _registerServiceWorker() {
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
+      const register = () => {
         navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
           // ignore if served without HTTPS / unsupported context
         });
-      });
+      };
+      // 起動処理を待っている間に load が終わっていると登録されないので、その場合はすぐ登録する
+      if (document.readyState === 'complete') {
+        register();
+      } else {
+        window.addEventListener('load', register, { once: true });
+      }
     }
   }
 
@@ -695,7 +712,23 @@ class QuietCamApp {
     }
   }
 
-  async launchCamera({ demo = false } = {}) {
+  /**
+   * カメラ起動は1本ずつ順番に実行する。解像度変更・レンズ変更・復帰などが重なっても、
+   * 前のストリームが止まらずに残らないようにし、待っている間に新しい要求が来たら古い要求は捨てる。
+   */
+  launchCamera(opts = {}) {
+    this._launchSeq = (this._launchSeq || 0) + 1;
+    const seq = this._launchSeq;
+    this._launchChain = (this._launchChain || Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        if (seq !== this._launchSeq) return undefined;
+        return this._launchCameraNow(opts);
+      });
+    return this._launchChain;
+  }
+
+  async _launchCameraNow({ demo = false } = {}) {
     this.els.permOverlay.classList.remove('is-open');
     this._pausedByBackground = false;
     this._stopPreviewLoop();
@@ -1031,11 +1064,24 @@ class QuietCamApp {
       savePrefs(this.prefs);
     });
 
+    this.els.settingQrScan?.addEventListener('change', (e) => {
+      this.prefs.qrScan = e.target.checked;
+      savePrefs(this.prefs);
+      if (!this.prefs.qrScan) this._hideQrResult();
+    });
+
     this.els.settingStillShutter?.addEventListener('change', (e) => {
       this._setStillShutter(e.target.checked);
     });
 
-    this.els.stillShutterBtn?.addEventListener('click', () => {
+    this.els.stillShutterBtn?.addEventListener('click', async () => {
+      // ON のままセンサーの許可が切れている（iPhone でページを開き直した）ときは、OFF にせず許可だけ求める
+      if (this.prefs.stillShutter && this.motionGate.needsPermission) {
+        const ok = await this.motionGate.enable({ fromUserGesture: true });
+        this._syncStillShutterUI();
+        this.showToast(ok ? '静止待ちシャッター：オン' : 'センサーが許可されなかったため、静止待ちは使えません');
+        return;
+      }
       this._setStillShutter(!this.prefs.stillShutter);
     });
 
@@ -1092,6 +1138,16 @@ class QuietCamApp {
     });
 
     this.els.clearAllBtn.addEventListener('click', async () => {
+      const items = this.gallery.allItems || [];
+      const favCount = items.filter((i) => i.favorite).length;
+      const ok = await this.gallery.askConfirm(
+        'ライブラリをすべて削除しますか？',
+        favCount > 0
+          ? `♥ お気に入り ${favCount}件も含めて、アプリ内の写真・動画がすべて削除されます。元に戻せません。`
+          : 'アプリ内の写真・動画がすべて削除されます。元に戻せません。',
+        'すべて削除する'
+      );
+      if (!ok) return;
       await this._saveQueue;
       await clearAllMedia();
       this._optimisticMediaCount = 0;
@@ -1119,7 +1175,9 @@ class QuietCamApp {
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (this.gallery.isOpen()) {
+        if (this.gallery.isConfirmOpen()) {
+          this.gallery.cancelConfirm();
+        } else if (this.gallery.isOpen()) {
           if (this.gallery.activeIndex >= 0) this.gallery.closeLightbox();
           else this.gallery.close();
         } else if (this.els.settingsModal.classList.contains('is-open')) {
@@ -1307,6 +1365,55 @@ class QuietCamApp {
     }, 1100);
   }
 
+  /**
+   * 画面上のタップ位置を、カメラ映像（センサー）上の 0〜1 の座標に直す。
+   * プレビューは object-fit: cover で端が切れているうえ、デジタルズームで中央を拡大しているので、
+   * その分を戻してから渡す（左右反転は setFocusPoint 側で戻す）。
+   */
+  _viewfinderToSensorPoint(clientX, clientY) {
+    const rect = this.els.viewfinder.getBoundingClientRect();
+    let u = (clientX - rect.left) / rect.width;
+    let v = (clientY - rect.top) / rect.height;
+    const dz = this.camera.getDigitalZoom?.() || 1;
+    if (dz > 1.0001) {
+      u = 0.5 + (u - 0.5) / dz;
+      v = 0.5 + (v - 0.5) / dz;
+    }
+    const vw = this.els.video.videoWidth;
+    const vh = this.els.video.videoHeight;
+    if (vw > 0 && vh > 0 && rect.width > 0 && rect.height > 0) {
+      const scale = Math.max(rect.width / vw, rect.height / vh);
+      const dispW = vw * scale;
+      const dispH = vh * scale;
+      u = (u * rect.width + (dispW - rect.width) / 2) / dispW;
+      v = (v * rect.height + (dispH - rect.height) / 2) / dispH;
+    }
+    return { x: Math.min(1, Math.max(0, u)), y: Math.min(1, Math.max(0, v)) };
+  }
+
+  /**
+   * ピンチ中のズームは pointermove ごとに applyConstraints を待たず、
+   * 処理中なら最新の値だけを覚えておき、終わったら最後の値で1回だけ反映する。
+   */
+  _queuePinchZoom(zoom) {
+    this._pendingPinchZoom = zoom;
+    if (this._pinchZoomBusy) return;
+    this._pinchZoomBusy = true;
+    const run = async () => {
+      while (this._pendingPinchZoom != null) {
+        const z = this._pendingPinchZoom;
+        this._pendingPinchZoom = null;
+        try {
+          await this._setZoom(z);
+        } catch {
+          // ignore: 次の値で再試行される
+        }
+      }
+      this._pinchZoomBusy = false;
+    };
+    run();
+  }
+
   async _setZoom(targetZoom) {
     const res = await this.camera.setZoom(targetZoom);
     this._applyPreviewVisuals();
@@ -1413,7 +1520,7 @@ class QuietCamApp {
         const dist = getDistance(pts[0], pts[1]);
         const minZ = this.camera.getMinZoom();
         const nextZoom = Math.max(minZ, Math.min(8.0, pinchStartZoom * (dist / pinchStartDist)));
-        await this._setZoom(nextZoom);
+        this._queuePinchZoom(nextZoom);
         return;
       }
 
@@ -1450,9 +1557,7 @@ class QuietCamApp {
       }
 
       if (activePointers.size === 0 && !movedSignificantly && Date.now() - tapStartTime < 500) {
-        const rect = vf.getBoundingClientRect();
-        const normX = (e.clientX - rect.left) / rect.width;
-        const normY = (e.clientY - rect.top) / rect.height;
+        const { x: normX, y: normY } = this._viewfinderToSensorPoint(e.clientX, e.clientY);
         if (this.camera.aeAfLocked) {
           await this.camera.setAeAfLock(false);
           this.els.aeafBanner.classList.remove('is-visible');
@@ -1539,10 +1644,6 @@ class QuietCamApp {
     window.addEventListener('pointercancel', releaseShutter);
 
     this.els.shutterBtn.addEventListener('click', () => {
-      // iOS ではジャイロの許可はタップの中でしか求められないので、未取得ならここで求める
-      if (this.prefs.stillShutter && !this.motionGate.hasData) {
-        this.motionGate.enable({ fromUserGesture: true });
-      }
       if (this.mode === 'burst' && startedHoldBurst) {
         startedHoldBurst = false;
         return;
@@ -1552,6 +1653,11 @@ class QuietCamApp {
   }
 
   async _triggerPrimaryShutter() {
+    // 静止待ちの最中にもう一度押したら、待たずにすぐ撮る
+    if (this._stillWaitAbort) {
+      this._stillWaitAbort.abort();
+      return;
+    }
     if (this.countdownActive) {
       this._cancelCountdown();
       return;
@@ -1623,11 +1729,19 @@ class QuietCamApp {
         await this._saveQueue;
       }
 
-      if (!isBurst && this.prefs.stillShutter && this.mode !== 'video') {
+      if (!isBurst && this.prefs.stillShutter && this.mode !== 'video' && this.motionGate.needsPermission) {
+        // 撮影の途中で許可ダイアログは出さない。右上のボタンで許可してもらうよう一度だけ案内する
+        if (!this._stillPermissionHinted) {
+          this._stillPermissionHinted = true;
+          this.showToast('静止待ちを使うには、右上の黄色いボタンを押してセンサーを許可してください');
+        }
+      } else if (!isBurst && this.prefs.stillShutter && this.mode !== 'video') {
         this.els.shutterBtn.classList.add('is-waiting-still');
+        this._stillWaitAbort = new AbortController();
         try {
-          await this.motionGate.waitForStill();
+          await this.motionGate.waitForStill({ signal: this._stillWaitAbort.signal });
         } finally {
+          this._stillWaitAbort = null;
           this.els.shutterBtn.classList.remove('is-waiting-still');
         }
       }
@@ -1764,13 +1878,27 @@ class QuietCamApp {
         this.els.recTimerPill.classList.remove('is-visible');
         this.els.app.classList.remove('is-recording-active');
         if (record) {
-          await saveMediaItem(record);
+          try {
+            await saveMediaItem(record);
+          } catch (err) {
+            // アプリ内に保存できなくても動画を失わないよう、その場でダウンロードする
+            downloadMediaItem(record);
+            this.showToast(
+              `${err?.message || '動画をアプリ内に保存できませんでした'}（動画はダウンロードしました）`
+            );
+            return;
+          }
           if (this.prefs.autoDownload) {
             downloadMediaItem(record);
           }
           await this.gallery.notifyItemAdded(record);
           this.showToast(`無音ビデオを保存しました (${formatDuration(record.durationMs)})`);
         }
+      } catch (err) {
+        this.els.shutterBtn.classList.remove('is-recording');
+        this.els.recTimerPill.classList.remove('is-visible');
+        this.els.app.classList.remove('is-recording-active');
+        this.showToast(err?.message || '録画の停止に失敗しました');
       } finally {
         this.els.shutterBtn.disabled = false;
       }
@@ -1832,6 +1960,7 @@ class QuietCamApp {
 
     this.els.shutterBtn.dataset.mode = nextMode;
     this.els.trayMicBtn.hidden = nextMode !== 'video';
+    if (nextMode !== 'photo' && nextMode !== 'square') this._hideQrResult?.();
     if (this.els.stillShutterBtn) this.els.stillShutterBtn.hidden = nextMode === 'video';
 
     const aspectCfg = this._getCurrentAspectConfig();
@@ -1960,6 +2089,75 @@ class QuietCamApp {
     this._syncTrayButtons();
   }
 
+  _setupQrScanner() {
+    this._qrDismissed = { text: null, until: 0 };
+    this._qrCurrent = null;
+    this._qrHideTimer = null;
+    this.qrScanner = new QrScanner({
+      videoEl: this.els.video,
+      shouldScan: () =>
+        Boolean(this.prefs.qrScan) &&
+        (this.mode === 'photo' || this.mode === 'square') &&
+        !document.hidden &&
+        !this.recorder.isRecording() &&
+        !this.isCapturing &&
+        !this.gallery.isOpen() &&
+        !this.els.settingsModal.classList.contains('is-open'),
+      onResult: (text) => this._showQrResult(text),
+    });
+    this.qrScanner.start();
+
+    this.els.qrResultBtn?.addEventListener('click', () => this._openQrResult());
+    this.els.qrResultClose?.addEventListener('click', () => {
+      if (this._qrCurrent) {
+        // 閉じた直後に同じ QR がまた出てこないよう、しばらく無視する
+        this._qrDismissed = { text: this._qrCurrent, until: Date.now() + 8000 };
+      }
+      this._hideQrResult();
+    });
+  }
+
+  _showQrResult(text) {
+    if (!text) return;
+    if (this._qrDismissed.text === text && Date.now() < this._qrDismissed.until) return;
+    if (this.mode !== 'photo' && this.mode !== 'square') return;
+    this._qrCurrent = text;
+    const url = toSafeHttpUrl(text);
+    const shown = url ? `${url.host}${url.pathname.length > 1 ? url.pathname : ''}` : text.replace(/\s+/g, ' ');
+    this.els.qrResultText.textContent = url ? `${shown} を開く` : `「${shown}」をコピー`;
+    this.els.qrResultBtn.setAttribute('aria-label', url ? `QR のリンク ${url.href} を開く` : 'QR の内容をコピー');
+    this.els.qrResult.hidden = false;
+    // QR が映らなくなってしばらくしたら消す
+    clearTimeout(this._qrHideTimer);
+    this._qrHideTimer = setTimeout(() => this._hideQrResult(), 4000);
+  }
+
+  _hideQrResult() {
+    clearTimeout(this._qrHideTimer);
+    this._qrHideTimer = null;
+    this._qrCurrent = null;
+    if (this.els.qrResult) this.els.qrResult.hidden = true;
+  }
+
+  async _openQrResult() {
+    const text = this._qrCurrent;
+    if (!text) return;
+    const url = toSafeHttpUrl(text);
+    if (url) {
+      // http / https 以外（javascript: など）は開かない
+      window.open(url.href, '_blank', 'noopener,noreferrer');
+      this._hideQrResult();
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast('QR の内容をコピーしました');
+    } catch {
+      this.showToast('コピーできませんでした');
+    }
+    this._hideQrResult();
+  }
+
   async _setStillShutter(on) {
     if (on) {
       const ok = await this.motionGate.enable({ fromUserGesture: true });
@@ -1987,6 +2185,7 @@ class QuietCamApp {
     const on = Boolean(this.prefs.stillShutter);
     if (this.els.stillShutterBtn) {
       this.els.stillShutterBtn.classList.toggle('is-active', on);
+      this.els.stillShutterBtn.classList.toggle('needs-permission', on && this.motionGate.needsPermission);
       this.els.stillShutterBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
     if (this.els.settingStillShutter) this.els.settingStillShutter.checked = on;
@@ -2130,7 +2329,7 @@ class QuietCamApp {
       return { deleted: 0, kept: 0 };
     }
     // 書き出し時のスナップショットではなく、最新の ♥ 状態で判定する
-    const latest = new Map(this.gallery.items.map((i) => [i.id, i]));
+    const latest = new Map((this.gallery.allItems || []).map((i) => [i.id, i]));
     const kept = exported.filter((i) => (latest.get(i.id) || i).favorite);
     const deleteIds = exported.filter((i) => !(latest.get(i.id) || i).favorite).map((i) => i.id);
     if (deleteIds.length === 0) {
@@ -2161,6 +2360,7 @@ class QuietCamApp {
     this.els.settingSmartEnhance.checked = Boolean(this.prefs.smartEnhance);
     this.els.settingMultiFrame.checked = Boolean(this.prefs.multiFrame);
     if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
+    if (this.els.settingQrScan) this.els.settingQrScan.checked = Boolean(this.prefs.qrScan);
     this._syncStillShutterUI();
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);

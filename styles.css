@@ -286,6 +286,13 @@ body {
   border-color: rgba(255, 214, 10, 0.55);
 }
 
+/* ON だがセンサーの許可待ち（タップで許可） */
+.still-shutter-btn.is-active.needs-permission {
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.8;
+}
+
 .rec-timer-pill {
   position: absolute;
   left: 50%;
@@ -642,6 +649,73 @@ body {
 }
 
 /* Zoom Controls */
+.qr-result {
+  position: absolute;
+  left: 50%;
+  bottom: 62px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 32px);
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(255, 214, 10, 0.96);
+  color: #000000;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.qr-result[hidden] {
+  display: none;
+}
+
+.qr-result-btn,
+.qr-result-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
+
+.qr-result-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.qr-result-tag {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #000000;
+  color: var(--accent-yellow);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.qr-result-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.qr-result-close {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 20px;
+  line-height: 1;
+}
+
 .zoom-pill-row {
   position: absolute;
   bottom: 14px;
@@ -1750,6 +1824,40 @@ body {
   background: rgba(18, 18, 20, 0.9);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
+}
+
+.gallery-filter-bar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: rgba(18, 18, 20, 0.9);
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.1);
+}
+
+.gallery-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.gallery-filter-btn {
+  appearance: none;
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(44, 44, 48, 0.9);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gallery-filter-btn.is-active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #000000;
 }
 
 .gallery-unsaved-bar {
