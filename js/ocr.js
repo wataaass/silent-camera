@@ -62,6 +62,42 @@ export function tidyOcrText(text) {
     .trim();
 }
 
+// ---------- 読み取り後の補正（形の似た字の取り違え） ----------
+
+const KATA = 'ァ-ヴヵヶ';
+// カタカナの中に紛れた、形の似た漢字・ひらがな・記号 → カタカナ
+const KATA_LOOKALIKE = {
+  口: 'ロ', 工: 'エ', 力: 'カ', 夕: 'タ', 卜: 'ト', 二: 'ニ', 八: 'ハ', 才: 'オ', 已: 'コ',
+  へ: 'ヘ', べ: 'ベ', ぺ: 'ペ',
+};
+// ひらがなの中に紛れたカタカナ → ひらがな（形がほぼ同じもの）
+const HIRA_LOOKALIKE = { ヘ: 'へ', ベ: 'べ', ペ: 'ぺ' };
+const KANJI_LOOKALIKE = Object.keys(KATA_LOOKALIKE).filter((ch) => /\p{Script=Han}/u.test(ch)).join('');
+const LOOKALIKE_RE = new RegExp(
+  // 前後がカタカナ（口コミ の「口」は言葉なので除く）
+  `(?<=[${KATA}ー])(?:口(?!コミ)|[${Object.keys(KATA_LOOKALIKE).join('').replace('口', '')}])(?=[${KATA}ー])` +
+    // 長音記号の前の漢字（口ーソン → ローソン）
+    `|[${KANJI_LOOKALIKE}](?=ー)` +
+    // 言葉の頭でカタカナが2字以上続く（工ネルギー → エネルギー）。体力アップ のように漢字のあとは変えない
+    `|(?<![\\p{L}\\p{N}])[工力夕卜才](?=[${KATA}]{2})`,
+  'gu'
+);
+const HIRA_RE = new RegExp(`(?<=[ぁ-ゖ])[${Object.keys(HIRA_LOOKALIKE).join('')}](?=[ぁ-ゖ])`, 'gu');
+// カタカナのあとの横棒・漢字の「一」は長音記号（スーパー の ー）。後ろに文字が続く「タイプ-A」などは変えない
+const CHOON_RE = new RegExp(`(?<=[${KATA}])[-‐－―—一](?=[${KATA}]|$|[^\\p{L}\\p{N}])`, 'gu');
+
+/**
+ * 日本語の読み取り結果によくある、形の似た字の取り違えを直す。
+ * 前後がカタカナのときだけ直すので、ふつうの漢字の言葉（口コミ・工場 など）は変えない。
+ */
+export function fixJapaneseOcr(text) {
+  if (!text) return text || '';
+  return text
+    .replace(CHOON_RE, 'ー')
+    .replace(LOOKALIKE_RE, (ch) => KATA_LOOKALIKE[ch] || ch)
+    .replace(HIRA_RE, (ch) => HIRA_LOOKALIKE[ch] || ch);
+}
+
 /** 写真を縮小し、認識用の画素（RGBA）と PDF 用の JPEG を作る */
 export async function prepareOcrImage(blob, maxEdge = MAX_EDGE) {
   const bmp = await createImageBitmap(blob);
@@ -227,8 +263,12 @@ function lineOperators(line, k, pageHeight, fontName) {
   );
 }
 
+const isDownloadError = (err) => /ダウンロード|壊れて|辞書/.test(err?.message || '');
+
 export class OcrEngine {
-  constructor() {
+  /** @param {{ model?: 'small' | 'medium' }} [options] medium は高精度（大きいモデル） */
+  constructor(options = {}) {
+    this._options = { model: 'small', ...options };
     this._worker = null;
     this._pending = new Map();
     this._nextId = 1;
@@ -278,7 +318,25 @@ export class OcrEngine {
       this._resetWorker(new Error('文字認識を始められませんでした（この端末のブラウザでは使えない可能性があります）'));
     };
     this._worker = worker;
+    // 最初のメッセージで設定を渡す（ワーカーはメッセージを順番に処理する）
+    worker.postMessage({ type: 'configure', id: 0, options: this._options });
     return worker;
+  }
+
+  get model() {
+    return this._options.model;
+  }
+
+  /** 使うモデルを切り替える。認識の途中なら、それが終わってから切り替える */
+  setModel(model) {
+    const next = model === 'medium' ? 'medium' : 'small';
+    if (next === this._options.model) return;
+    this._options = { ...this._options, model: next };
+    this._queue = this._queue
+      .catch(() => {})
+      .then(() => {
+        if (this._worker) this._resetWorker(new Error('文字認識の設定を変えたため中止しました'));
+      });
   }
 
   _resetWorker(err) {
@@ -304,6 +362,14 @@ export class OcrEngine {
   warmUp() {
     if (!this._initPromise) {
       this._initPromise = this._call({ type: 'init' })
+        .catch((err) => {
+          // 複数スレッドで始められない端末では、1スレッドでもう一度だけ試す
+          if (this._options.threads === 1 || !self.crossOriginIsolated || isDownloadError(err)) throw err;
+          this._options = { ...this._options, threads: 1 };
+          this._worker?.terminate();
+          this._worker = null;
+          return this._call({ type: 'init' });
+        })
         .then(() => {
           this._ready = true;
           // 以前の Tesseract が保存していた認識データ（数MB）は、もう使わないので消す
@@ -331,10 +397,11 @@ export class OcrEngine {
       const { width, height, pixels, jpeg } = await prepareOcrImage(photoBlob);
       const buffer = pixels.buffer;
       const result = await this._call({ type: 'recognize', width, height, buffer }, [buffer]);
+      const lines = (result.lines || []).map((line) => ({ ...line, text: fixJapaneseOcr(line.text) }));
       return {
-        text: result.text || '',
+        text: fixJapaneseOcr(result.text || ''),
         confidence: result.confidence,
-        page: { width, height, jpeg, lines: result.lines || [] },
+        page: { width, height, jpeg, lines },
       };
     };
     const job = this._queue.then(run, run);

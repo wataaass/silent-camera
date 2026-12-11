@@ -46,6 +46,25 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// 文字認識を複数スレッドで動かすには、ページが cross-origin isolated である必要がある。
+// GitHub Pages ではヘッダーを設定できないので、このアプリ自身のファイルを返すときに Service Worker が付ける。
+// （外部のファイルは CORS で取るので、require-corp でも読み込める）
+const ISOLATION_HEADERS = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp'
+};
+
+function withIsolation(response) {
+  if (!response || response.type !== 'basic' || response.status === 0) return response;
+  const headers = new Headers(response.headers);
+  Object.entries(ISOLATION_HEADERS).forEach(([k, v]) => headers.set(k, v));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -67,7 +86,11 @@ self.addEventListener('fetch', (event) => {
   const cacheKey = request.mode === 'navigate' ? './index.html' : request;
 
   event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
+    respond().then(withIsolation)
+  );
+
+  async function respond() {
+    return caches.open(CACHE_NAME).then(async (cache) => {
       if (isMutableAsset) {
         try {
           const fresh = await fetch(request);
@@ -113,6 +136,6 @@ self.addEventListener('fetch', (event) => {
         statusText: 'Service Unavailable',
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
       });
-    })
-  );
+    });
+  }
 });

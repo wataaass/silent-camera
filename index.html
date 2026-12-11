@@ -419,6 +419,19 @@
           </section>
 
           <section class="settings-group">
+            <h3 class="settings-group-title">文字認識</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-ocr-accurate">高精度モード</label>
+                <input id="setting-ocr-accurate" class="ios-switch" type="checkbox" />
+              </div>
+            </div>
+            <p class="settings-hint">
+              ※ 大きい認識データ（約150MB）を使い、読み間違いを少し減らします。そのぶん認識に時間がかかります（目安は通常の3〜4倍）。オンにして初めて文字認識を使うときに、データをダウンロードします。
+            </p>
+          </section>
+
+          <section class="settings-group">
             <h3 class="settings-group-title">未保存・自動削除</h3>
             <div class="settings-card">
               <div class="settings-row">
@@ -583,7 +596,7 @@
             <button id="ocr-copy-btn" class="secondary-pill-btn" type="button" disabled>テキストをコピー</button>
           </div>
           <p class="settings-hint">
-            ※ 文字認識は端末の中で行い、写真は外部に送りません。初めて使うときだけ、認識用のデータ（約46MB）をダウンロードします。PDF は写真の上に透明な文字を重ねたもので、文字の検索やコピーができます。
+            ※ 文字認識は端末の中で行い、写真は外部に送りません。初めて使うときだけ、認識用のデータ（約46MB、高精度モードでは約150MB）をダウンロードします。PDF は写真の上に透明な文字を重ねたもので、文字の検索やコピーができます。
           </p>
         </div>
       </div>
