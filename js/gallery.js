@@ -575,6 +575,7 @@ export class GalleryController {
     const ispTags = [];
     if (item.enhanced) ispTags.push('スマートHDR');
     if (item.framesUsed && item.framesUsed > 1) ispTags.push(`${item.framesUsed}フレーム合成`);
+    if (item.bestShotFrames && item.bestShotFrames > 1) ispTags.push(`ベストショット（${item.bestShotFrames}枚から選択）`);
     if (ispTags.length === 0) {
       ispTags.push(item.filterId && item.filterId !== 'original' ? 'スタイル適用' : '標準 (ネイティブ)');
     }

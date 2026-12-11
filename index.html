@@ -42,6 +42,13 @@
       </button>
 
       <div class="top-bar-right">
+        <button id="still-shutter-btn" class="icon-circle-btn still-shutter-btn" type="button" aria-label="静止待ちシャッター（手ぶれ防止）" aria-pressed="false" title="静止待ちシャッター">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="8" y="4" width="8" height="16" rx="2" />
+            <path d="M4.5 8.5c-1 2.2-1 4.8 0 7" />
+            <path d="M19.5 8.5c1 2.2 1 4.8 0 7" />
+          </svg>
+        </button>
         <button id="quality-badge-btn" class="quality-badge-btn" type="button" aria-label="画質・形式切替">HQ</button>
         <button id="settings-btn" class="icon-circle-btn" type="button" aria-label="設定を開く">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -337,10 +344,21 @@
                 <input id="setting-multi-frame" class="ios-switch" type="checkbox" />
               </div>
               <div class="settings-row">
+                <label for="setting-best-shot">ベストショット選択（ブレの少ない1枚）</label>
+                <input id="setting-best-shot" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-still-shutter">静止待ちシャッター</label>
+                <input id="setting-still-shutter" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
                 <span>画質エンジン</span>
                 <strong id="settings-sensor-info" class="settings-meta">—</strong>
               </div>
             </div>
+            <p class="settings-hint">
+              ※ ベストショット選択は、シャッター直後の数コマから最もブレの少ない1枚を残します（連写・マルチフレーム低減のときは使いません）。静止待ちシャッターは、端末の揺れが収まった瞬間に撮影します（最大0.8秒待機）。撮影画面右上のボタンでもオン / オフできます。
+            </p>
           </section>
 
           <section class="settings-group">
