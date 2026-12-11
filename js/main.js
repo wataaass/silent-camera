@@ -368,6 +368,7 @@ class QuietCamApp {
       updateCloseBtn: $('update-close-btn'),
       settingsVersion: $('settings-version'),
       settingsUpdateCheckBtn: $('settings-update-check-btn'),
+      settingsUpdateStatus: $('settings-update-status'),
       ocrModal: $('ocr-modal'),
       ocrCloseBtn: $('ocr-close-btn'),
       ocrStatus: $('ocr-status'),
@@ -503,7 +504,14 @@ class QuietCamApp {
     window.setInterval(() => this._checkForUpdate(), 60 * 60 * 1000);
   }
 
+  /** 設定の「新しいバージョンを確認」の下に、結果を小さく書く */
+  _setUpdateStatus(text) {
+    this.els.settingsUpdateStatus.textContent = text;
+    this.els.settingsUpdateStatus.hidden = !text;
+  }
+
   async _checkForUpdate({ manual = false } = {}) {
+    if (manual) this._setUpdateStatus('確認中…');
     const now = Date.now();
     if (!manual && now - this._lastUpdateCheck < 10 * 60 * 1000) return;
     this._lastUpdateCheck = now;
@@ -514,7 +522,7 @@ class QuietCamApp {
       const text = await res.text();
       latest = { version: /QUIETCAM_VERSION\s*=\s*'([^']+)'/.exec(text)?.[1] || '' };
     } catch {
-      if (manual) this.showToast('更新を確認できませんでした。ネット接続を確かめてください');
+      if (manual) this._setUpdateStatus('確認できませんでした。ネット接続を確かめてください');
       return;
     }
     const current = Number(this._appVersion);
@@ -522,7 +530,7 @@ class QuietCamApp {
     const isNewer =
       Number.isFinite(current) && Number.isFinite(next) ? next > current : latest.version && latest.version !== this._appVersion;
     if (!isNewer) {
-      if (manual) this.showToast(`最新のバージョンです（${this._appVersion}）`);
+      if (manual) this._setUpdateStatus('最新のバージョンです');
       return;
     }
     this._latestVersion = latest.version;
@@ -533,6 +541,7 @@ class QuietCamApp {
     } catch {
       // 入れ替えに失敗しても、開き直せばネットから新しい版を読み込む
     }
+    if (manual) this._setUpdateStatus('');
     if (!manual && this._updateDismissed === latest.version) return;
     this.els.updateNotice.hidden = false;
     if (manual) this.closeSettings();

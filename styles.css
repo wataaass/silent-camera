@@ -2418,6 +2418,17 @@ body {
   flex: 1;
 }
 
+.settings-update-status {
+  margin: -6px 0 0;
+  padding: 0 14px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.settings-update-status[hidden] {
+  display: none;
+}
+
 /* ---------- 新しいバージョンのお知らせ ---------- */
 .update-notice {
   position: absolute;
