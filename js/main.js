@@ -12,6 +12,7 @@ import {
   getStorageSummary,
   clearAllMedia,
   deleteMediaItems,
+  getMediaBlob,
   downloadMediaItem,
   formatBytes,
   formatDuration,
@@ -23,11 +24,13 @@ import {
   computeCropRect,
   VideoRecorderController,
   IMAGE_FORMAT_PRESETS,
+  makeTimestampFilename,
 } from './capture.js';
 import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
+import { OcrEngine, tidyOcrText } from './ocr.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -264,7 +267,10 @@ class QuietCamApp {
       onQuickUpdate: (record, count) => this._updateGalleryThumbQuick(record, count),
       onToast: (msg) => this.showToast(msg),
       onExportItems: (items) => this._handleExportItems(items),
+      onOcrItems: (items) => this._openOcrForItems(items),
     });
+    this.ocr = new OcrEngine();
+    this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
 
   _cacheElements() {
@@ -354,6 +360,17 @@ class QuietCamApp {
       qrResultBtn: $('qr-result-btn'),
       qrResultText: $('qr-result-text'),
       qrResultClose: $('qr-result-close'),
+      docSession: $('doc-session'),
+      docSessionBtn: $('doc-session-btn'),
+      docSessionText: $('doc-session-text'),
+      docSessionClear: $('doc-session-clear'),
+      ocrModal: $('ocr-modal'),
+      ocrCloseBtn: $('ocr-close-btn'),
+      ocrStatus: $('ocr-status'),
+      ocrProgressBar: $('ocr-progress-bar'),
+      ocrText: $('ocr-text'),
+      ocrPdfBtn: $('ocr-pdf-btn'),
+      ocrCopyBtn: $('ocr-copy-btn'),
       settingsSensorInfo: $('settings-sensor-info'),
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
@@ -424,6 +441,7 @@ class QuietCamApp {
     });
 
     this._setupQrScanner();
+    this._setupOcr();
 
     // Restore grid / level / still-shutter states
     if (this.prefs.stillShutter) {
@@ -1175,7 +1193,9 @@ class QuietCamApp {
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (this.gallery.isConfirmOpen()) {
+        if (this.els.ocrModal.classList.contains('is-open')) {
+          this._closeOcr();
+        } else if (this.gallery.isConfirmOpen()) {
           this.gallery.cancelConfirm();
         } else if (this.gallery.isOpen()) {
           if (this.gallery.activeIndex >= 0) this.gallery.closeLightbox();
@@ -1192,7 +1212,9 @@ class QuietCamApp {
         (e.code === 'Space' || e.code === 'Enter') &&
         !this.gallery.isOpen() &&
         !this.els.settingsModal.classList.contains('is-open') &&
+        !this.els.ocrModal.classList.contains('is-open') &&
         document.activeElement?.tagName !== 'SELECT' &&
+        document.activeElement?.tagName !== 'TEXTAREA' &&
         document.activeElement?.tagName !== 'INPUT'
       ) {
         if (e.target === document.body) {
@@ -1570,7 +1592,7 @@ class QuietCamApp {
         const dx = e.clientX - tapStartX;
         const dy = e.clientY - tapStartY;
         if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5 && !this.recorder.isRecording()) {
-          const modes = ['video', 'photo', 'square', 'burst'];
+          const modes = ['video', 'photo', 'square', 'burst', 'document'];
           const curIdx = modes.indexOf(this.mode);
           const nextIdx = dx < 0 ? Math.min(modes.length - 1, curIdx + 1) : Math.max(0, curIdx - 1);
           if (nextIdx !== curIdx) this._applyMode(modes[nextIdx]);
@@ -1798,11 +1820,13 @@ class QuietCamApp {
       this._updateGalleryThumbQuick({ thumbBlob: captured.thumbBlob, type: 'photo' }, nextCount);
 
       // Encode JPEG/EXIF and persist in background queue
+      const shotForDocument = this.mode === 'document' && !isBurst;
       this._pendingSaveCount += 1;
       this._saveQueue = this._saveQueue
         .then(async () => {
           const record = await encodeSilentPhotoFrame(captured);
           await saveMediaItem(record);
+          if (shotForDocument) this._addDocPage(record);
           if (this.prefs.autoDownload) {
             downloadMediaItem(record);
           }
@@ -1961,6 +1985,15 @@ class QuietCamApp {
     this.els.shutterBtn.dataset.mode = nextMode;
     this.els.trayMicBtn.hidden = nextMode !== 'video';
     if (nextMode !== 'photo' && nextMode !== 'square') this._hideQrResult?.();
+    this._syncDocSessionUI?.();
+    if (nextMode === 'document' && this.ocr) {
+      if (!this.ocr.isReady && !this._docHinted) {
+        this._docHinted = true;
+        this.showToast('書類モード：撮るとすぐ文字認識します（初回は認識データを読み込みます）');
+      }
+      // 先に読み込んでおき、撮ってすぐ認識を始められるようにする
+      this.ocr.warmUp().catch(() => {});
+    }
     if (this.els.stillShutterBtn) this.els.stillShutterBtn.hidden = nextMode === 'video';
 
     const aspectCfg = this._getCurrentAspectConfig();
@@ -2089,6 +2122,169 @@ class QuietCamApp {
     this._syncTrayButtons();
   }
 
+  // ---------- 文字認識・PDF ----------
+
+  _setupOcr() {
+    this._ocrRunId = 0;
+    this._ocrPdfBlob = null;
+    this.ocr.onProgress((m) => this._onOcrProgress(m));
+    this.els.ocrCloseBtn.addEventListener('click', () => this._closeOcr());
+    this.els.ocrModal.addEventListener('click', (e) => {
+      if (e.target === this.els.ocrModal) this._closeOcr();
+    });
+    this.els.ocrPdfBtn.addEventListener('click', () => this._exportOcrPdf());
+    this.els.ocrCopyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(this.els.ocrText.value);
+        this.showToast('テキストをコピーしました');
+      } catch {
+        this.els.ocrText.removeAttribute('readonly');
+        this.els.ocrText.select();
+        this.showToast('コピーできませんでした。テキストを長押ししてコピーしてください');
+      }
+    });
+    this.els.docSessionBtn.addEventListener('click', () => this._openOcrForDocSession());
+    this.els.docSessionClear.addEventListener('click', () => {
+      this._docPages = [];
+      this._syncDocSessionUI();
+      this.showToast('書類のページをリセットしました（写真はライブラリに残っています）');
+    });
+  }
+
+  _addDocPage(record) {
+    if (!record?.blob) return;
+    // 撮ったらすぐ裏で認識を始める（PDF を作るときには終わっていることが多い）
+    const job = this.ocr.recognizePage(record.blob, { title: record.filename });
+    job.catch(() => {});
+    this._docPages.push({ id: record.id, job });
+    this._syncDocSessionUI();
+  }
+
+  _syncDocSessionUI() {
+    const n = this._docPages.length;
+    const show = this.mode === 'document' && n > 0;
+    this.els.docSession.hidden = !show;
+    if (show) this.els.docSessionText.textContent = `書類 ${n}ページ · PDFにする`;
+  }
+
+  _openOcrForDocSession() {
+    if (!this._docPages.length) return;
+    const pages = this._docPages.slice();
+    this._docPages = [];
+    this._syncDocSessionUI();
+    this._runOcr(pages.map((pg) => ({ id: pg.id, job: pg.job })));
+  }
+
+  _openOcrForItems(items) {
+    const photos = (items || []).filter((i) => i && i.type !== 'video');
+    if (!photos.length) return;
+    this._runOcr(photos.map((item) => ({ id: item.id, title: item.filename })));
+  }
+
+  _setOcrStatus(text, { error = false, progress = null } = {}) {
+    this.els.ocrStatus.textContent = text;
+    this.els.ocrStatus.classList.toggle('is-error', error);
+    if (progress != null) {
+      this.els.ocrProgressBar.style.width = `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`;
+    }
+  }
+
+  _onOcrProgress(m) {
+    if (!this._ocrActive || !m) return;
+    if (m.status === 'loading language traineddata' || m.status === 'loading tesseract core') {
+      const pct = typeof m.progress === 'number' ? ` ${Math.round(m.progress * 100)}%` : '';
+      this._setOcrStatus(`文字認識データを準備中…${pct}`);
+    } else if (m.status === 'recognizing text' && typeof m.progress === 'number' && this._ocrPageInfo) {
+      const { index, total } = this._ocrPageInfo;
+      this._setOcrStatus(`ページ ${index + 1}/${total} を認識中…`, {
+        progress: (index + m.progress) / total,
+      });
+    }
+  }
+
+  async _runOcr(pages) {
+    const runId = ++this._ocrRunId;
+    this._ocrActive = true;
+    this._ocrPdfBlob = null;
+    this._ocrPageInfo = null;
+    this.els.ocrText.value = '';
+    this.els.ocrText.setAttribute('readonly', '');
+    this.els.ocrPdfBtn.disabled = true;
+    this.els.ocrCopyBtn.disabled = true;
+    this._setOcrStatus(this.ocr.isReady ? '認識を始めます…' : '文字認識データを準備中…', { progress: 0 });
+    this.els.ocrModal.classList.add('is-open');
+    this.els.ocrModal.setAttribute('aria-hidden', 'false');
+
+    const total = pages.length;
+    const texts = [];
+    const pdfs = [];
+    try {
+      for (let i = 0; i < total; i += 1) {
+        if (runId !== this._ocrRunId) return;
+        this._ocrPageInfo = { index: i, total };
+        this._setOcrStatus(`ページ ${i + 1}/${total} を認識中…`, { progress: i / total });
+        const page = pages[i];
+        let result;
+        if (page.job) {
+          result = await page.job;
+        } else {
+          const blob = await getMediaBlob(page.id);
+          if (!blob) throw new Error('写真を読み込めませんでした');
+          result = await this.ocr.recognizePage(blob, { title: page.title });
+        }
+        texts.push(tidyOcrText(result.text));
+        pdfs.push(result.pdfBytes);
+        if (runId !== this._ocrRunId) return;
+        this.els.ocrText.value =
+          total > 1 ? texts.map((t, idx) => `── ${idx + 1}ページ ──\n${t}`).join('\n\n') : texts[0];
+      }
+      this._setOcrStatus('PDF を作成中…', { progress: 1 });
+      const merged = await this.ocr.mergePdfs(pdfs, { title: 'QuietCam' });
+      if (runId !== this._ocrRunId) return;
+      this._ocrPdfBlob = new Blob([merged], { type: 'application/pdf' });
+      this._ocrPdfName = makeTimestampFilename('pdf');
+      const chars = texts.join('').replace(/\s/g, '').length;
+      this._setOcrStatus(
+        chars > 0
+          ? `完了：${total}ページ・${chars}文字を認識しました`
+          : `完了：${total}ページ（文字は見つかりませんでした。PDF は作成できます）`,
+        { progress: 1 }
+      );
+      this.els.ocrPdfBtn.disabled = false;
+      this.els.ocrCopyBtn.disabled = chars === 0;
+    } catch (err) {
+      if (runId !== this._ocrRunId) return;
+      this._setOcrStatus(err?.message || '文字認識に失敗しました', { error: true });
+    } finally {
+      if (runId === this._ocrRunId) this._ocrActive = false;
+    }
+  }
+
+  _closeOcr() {
+    // 実行中なら以降のページは処理しない（今のページの認識は裏で終わる）
+    this._ocrRunId += 1;
+    this._ocrActive = false;
+    this.els.ocrModal.classList.remove('is-open');
+    this.els.ocrModal.setAttribute('aria-hidden', 'true');
+  }
+
+  async _exportOcrPdf() {
+    const blob = this._ocrPdfBlob;
+    if (!blob) return;
+    const name = this._ocrPdfName || makeTimestampFilename('pdf');
+    const file = new File([blob], name, { type: 'application/pdf' });
+    if (navigator.canShare?.({ files: [file] }) && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ files: [file], title: name });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    downloadMediaItem({ blob, filename: name });
+    this.showToast(`${name} をダウンロードしました`);
+  }
+
   _setupQrScanner() {
     this._qrDismissed = { text: null, until: 0 };
     this._qrCurrent = null;
@@ -2102,7 +2298,8 @@ class QuietCamApp {
         !this.recorder.isRecording() &&
         !this.isCapturing &&
         !this.gallery.isOpen() &&
-        !this.els.settingsModal.classList.contains('is-open'),
+        !this.els.settingsModal.classList.contains('is-open') &&
+        !this.els.ocrModal.classList.contains('is-open'),
       onResult: (text) => this._showQrResult(text),
     });
     this.qrScanner.start();
