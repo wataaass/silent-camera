@@ -27,6 +27,7 @@ import {
 import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
+import { QrScanner, toSafeHttpUrl } from './qr.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -119,6 +120,7 @@ const DEFAULT_PREFS = {
   multiFrame: false,
   stillShutter: false, // 静止待ちシャッター（端末が止まった瞬間に撮影）
   bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
+  qrScan: true, // 写真モードで QR コードを読み取って表示する
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -345,6 +347,11 @@ class QuietCamApp {
       settingBestShot: $('setting-best-shot'),
       settingStillShutter: $('setting-still-shutter'),
       stillShutterBtn: $('still-shutter-btn'),
+      settingQrScan: $('setting-qr-scan'),
+      qrResult: $('qr-result'),
+      qrResultBtn: $('qr-result-btn'),
+      qrResultText: $('qr-result-text'),
+      qrResultClose: $('qr-result-close'),
       settingsSensorInfo: $('settings-sensor-info'),
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
@@ -413,6 +420,8 @@ class QuietCamApp {
         }, 400);
       }
     });
+
+    this._setupQrScanner();
 
     // Restore grid / level / still-shutter states
     if (this.prefs.stillShutter) {
@@ -1053,6 +1062,12 @@ class QuietCamApp {
       savePrefs(this.prefs);
     });
 
+    this.els.settingQrScan?.addEventListener('change', (e) => {
+      this.prefs.qrScan = e.target.checked;
+      savePrefs(this.prefs);
+      if (!this.prefs.qrScan) this._hideQrResult();
+    });
+
     this.els.settingStillShutter?.addEventListener('change', (e) => {
       this._setStillShutter(e.target.checked);
     });
@@ -1114,7 +1129,7 @@ class QuietCamApp {
     });
 
     this.els.clearAllBtn.addEventListener('click', async () => {
-      const items = this.gallery.items.length ? this.gallery.items : [];
+      const items = this.gallery.allItems || [];
       const favCount = items.filter((i) => i.favorite).length;
       const ok = await this.gallery.askConfirm(
         'ライブラリをすべて削除しますか？',
@@ -1934,6 +1949,7 @@ class QuietCamApp {
 
     this.els.shutterBtn.dataset.mode = nextMode;
     this.els.trayMicBtn.hidden = nextMode !== 'video';
+    if (nextMode !== 'photo' && nextMode !== 'square') this._hideQrResult?.();
     if (this.els.stillShutterBtn) this.els.stillShutterBtn.hidden = nextMode === 'video';
 
     const aspectCfg = this._getCurrentAspectConfig();
@@ -2060,6 +2076,75 @@ class QuietCamApp {
     savePrefs(this.prefs);
     this._syncSettingsUI();
     this._syncTrayButtons();
+  }
+
+  _setupQrScanner() {
+    this._qrDismissed = { text: null, until: 0 };
+    this._qrCurrent = null;
+    this._qrHideTimer = null;
+    this.qrScanner = new QrScanner({
+      videoEl: this.els.video,
+      shouldScan: () =>
+        Boolean(this.prefs.qrScan) &&
+        (this.mode === 'photo' || this.mode === 'square') &&
+        !document.hidden &&
+        !this.recorder.isRecording() &&
+        !this.isCapturing &&
+        !this.gallery.isOpen() &&
+        !this.els.settingsModal.classList.contains('is-open'),
+      onResult: (text) => this._showQrResult(text),
+    });
+    this.qrScanner.start();
+
+    this.els.qrResultBtn?.addEventListener('click', () => this._openQrResult());
+    this.els.qrResultClose?.addEventListener('click', () => {
+      if (this._qrCurrent) {
+        // 閉じた直後に同じ QR がまた出てこないよう、しばらく無視する
+        this._qrDismissed = { text: this._qrCurrent, until: Date.now() + 8000 };
+      }
+      this._hideQrResult();
+    });
+  }
+
+  _showQrResult(text) {
+    if (!text) return;
+    if (this._qrDismissed.text === text && Date.now() < this._qrDismissed.until) return;
+    if (this.mode !== 'photo' && this.mode !== 'square') return;
+    this._qrCurrent = text;
+    const url = toSafeHttpUrl(text);
+    const shown = url ? `${url.host}${url.pathname.length > 1 ? url.pathname : ''}` : text.replace(/\s+/g, ' ');
+    this.els.qrResultText.textContent = url ? `${shown} を開く` : `「${shown}」をコピー`;
+    this.els.qrResultBtn.setAttribute('aria-label', url ? `QR のリンク ${url.href} を開く` : 'QR の内容をコピー');
+    this.els.qrResult.hidden = false;
+    // QR が映らなくなってしばらくしたら消す
+    clearTimeout(this._qrHideTimer);
+    this._qrHideTimer = setTimeout(() => this._hideQrResult(), 4000);
+  }
+
+  _hideQrResult() {
+    clearTimeout(this._qrHideTimer);
+    this._qrHideTimer = null;
+    this._qrCurrent = null;
+    if (this.els.qrResult) this.els.qrResult.hidden = true;
+  }
+
+  async _openQrResult() {
+    const text = this._qrCurrent;
+    if (!text) return;
+    const url = toSafeHttpUrl(text);
+    if (url) {
+      // http / https 以外（javascript: など）は開かない
+      window.open(url.href, '_blank', 'noopener,noreferrer');
+      this._hideQrResult();
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast('QR の内容をコピーしました');
+    } catch {
+      this.showToast('コピーできませんでした');
+    }
+    this._hideQrResult();
   }
 
   async _setStillShutter(on) {
@@ -2232,7 +2317,7 @@ class QuietCamApp {
       return { deleted: 0, kept: 0 };
     }
     // 書き出し時のスナップショットではなく、最新の ♥ 状態で判定する
-    const latest = new Map(this.gallery.items.map((i) => [i.id, i]));
+    const latest = new Map((this.gallery.allItems || []).map((i) => [i.id, i]));
     const kept = exported.filter((i) => (latest.get(i.id) || i).favorite);
     const deleteIds = exported.filter((i) => !(latest.get(i.id) || i).favorite).map((i) => i.id);
     if (deleteIds.length === 0) {
@@ -2263,6 +2348,7 @@ class QuietCamApp {
     this.els.settingSmartEnhance.checked = Boolean(this.prefs.smartEnhance);
     this.els.settingMultiFrame.checked = Boolean(this.prefs.multiFrame);
     if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
+    if (this.els.settingQrScan) this.els.settingQrScan.checked = Boolean(this.prefs.qrScan);
     this._syncStillShutterUI();
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);

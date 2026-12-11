@@ -62,7 +62,11 @@ export class GalleryController {
     this.confirmOkBtn = document.getElementById('confirm-dialog-ok');
     this.confirmCancelBtn = document.getElementById('confirm-dialog-cancel');
 
-    this.items = [];
+    this.items = []; // 今のフィルターで見えている項目（グリッド・ライトボックス・選択はこれが対象）
+    this.allItems = []; // ライブラリの全項目
+    this.filter = 'all'; // 'all' | 'photo' | 'video' | 'fav'
+    this.filterBarEl = document.getElementById('gallery-filter-bar');
+    this.emptyTextEl = document.getElementById('gallery-empty-text');
     this.selectMode = false;
     this.selectedIds = new Set();
     this.activeIndex = -1;
@@ -86,6 +90,10 @@ export class GalleryController {
       }
     });
     this.selectBtn.addEventListener('click', () => this.toggleSelectMode());
+    this.filterBarEl?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.gallery-filter-btn');
+      if (btn) this.setFilter(btn.dataset.filter);
+    });
     this.saveUnsavedBtn?.addEventListener('click', () => this._shareUnsaved());
 
     this.gridShareBtn.addEventListener('click', () => this._shareSelected());
@@ -230,11 +238,39 @@ export class GalleryController {
   }
 
   async refresh() {
-    this.items = await listMediaItems();
+    this.allItems = await listMediaItems();
+    this._applyFilter();
     this._renderGrid();
     if (typeof this.onLibraryChange === 'function') {
-      this.onLibraryChange(this.items);
+      this.onLibraryChange(this.allItems);
     }
+  }
+
+  _applyFilter() {
+    const f = this.filter;
+    this.items =
+      f === 'photo'
+        ? this.allItems.filter((i) => i.type !== 'video')
+        : f === 'video'
+          ? this.allItems.filter((i) => i.type === 'video')
+          : f === 'fav'
+            ? this.allItems.filter((i) => i.favorite)
+            : this.allItems.slice();
+  }
+
+  setFilter(filter) {
+    const next = ['all', 'photo', 'video', 'fav'].includes(filter) ? filter : 'all';
+    if (next === this.filter) return;
+    this.filter = next;
+    this.selectedIds.clear();
+    this.filterBarEl?.querySelectorAll('.gallery-filter-btn').forEach((btn) => {
+      const on = btn.dataset.filter === next;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    this._applyFilter();
+    this._renderGrid();
+    this._updateUnsavedBar();
   }
 
   async notifyItemAdded(record) {
@@ -264,7 +300,7 @@ export class GalleryController {
 
   _updateUnsavedBar() {
     if (!this.unsavedBarEl) return;
-    const unsavedCount = this.items.reduce((acc, item) => acc + (item.savedToPhotos ? 0 : 1), 0);
+    const unsavedCount = this.allItems.reduce((acc, item) => acc + (item.savedToPhotos ? 0 : 1), 0);
     if (this.unsavedLabelEl) {
       this.unsavedLabelEl.textContent = `未保存 ${unsavedCount}件`;
     }
@@ -339,7 +375,8 @@ export class GalleryController {
     const lightboxOpen = this.activeIndex >= 0;
     const activeId = lightboxOpen ? this.items[this.activeIndex]?.id : null;
     const prevIndex = this.activeIndex;
-    this.items = await listMediaItems();
+    this.allItems = await listMediaItems();
+    this._applyFilter();
     const liveIds = new Set(this.items.map((i) => i.id));
     for (const id of Array.from(this.selectedIds)) {
       if (!liveIds.has(id)) this.selectedIds.delete(id);
@@ -348,7 +385,7 @@ export class GalleryController {
     this._renderGrid();
     this._updateUnsavedBar();
     if (typeof this.onLibraryChange === 'function') {
-      this.onLibraryChange(this.items);
+      this.onLibraryChange(this.allItems);
     }
     if (!lightboxOpen) return;
     if (this.items.length === 0) {
@@ -372,7 +409,7 @@ export class GalleryController {
     if (!ids.length) return;
     await markMediaSaved(ids);
     const idSet = new Set(ids);
-    for (const item of this.items) {
+    for (const item of this.allItems) {
       if (idSet.has(item.id)) {
         item.savedToPhotos = true;
       }
@@ -389,13 +426,26 @@ export class GalleryController {
     this._revokeThumbUrls();
     this.gridEl.innerHTML = '';
 
-    const totalBytes = this.items.reduce((sum, item) => sum + (item.size || 0), 0);
+    const totalBytes = this.allItems.reduce((sum, item) => sum + (item.size || 0), 0);
+    const filterLabel = { photo: '写真', video: '動画', fav: '♥' }[this.filter];
     this.summaryEl.textContent =
-      this.items.length > 0
-        ? `${this.items.length}件 · ${formatBytes(totalBytes)}`
-        : 'ライブラリは空です';
+      this.allItems.length === 0
+        ? 'ライブラリは空です'
+        : filterLabel
+          ? `${filterLabel} ${this.items.length}件 / 全${this.allItems.length}件 · ${formatBytes(totalBytes)}`
+          : `${this.allItems.length}件 · ${formatBytes(totalBytes)}`;
 
     this.emptyEl.hidden = this.items.length > 0;
+    if (this.emptyTextEl) {
+      this.emptyTextEl.textContent =
+        this.allItems.length === 0
+          ? '撮影した写真や無音ビデオがここに保存されます'
+          : {
+              photo: '写真はありません',
+              video: '動画はありません',
+              fav: '♥ お気に入りはまだありません。写真を開いて右上の ♥ を押すと追加できます',
+            }[this.filter] || '表示できる項目はありません';
+    }
     this.selectBtn.disabled = this.items.length === 0;
 
     this.items.forEach((item, index) => {
@@ -647,7 +697,7 @@ export class GalleryController {
   }
 
   async _shareUnsaved() {
-    const targets = this.items.filter((i) => !i.savedToPhotos);
+    const targets = this.allItems.filter((i) => !i.savedToPhotos);
     if (!targets.length) {
       this.onToast?.('未保存の写真・動画はありません');
       return;

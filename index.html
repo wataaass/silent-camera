@@ -132,6 +132,14 @@
         </div>
 
         <!-- Floating Quick Zoom Pills -->
+        <div id="qr-result" class="qr-result" hidden>
+          <button id="qr-result-btn" class="qr-result-btn" type="button">
+            <span class="qr-result-tag">QR</span>
+            <span id="qr-result-text" class="qr-result-text"></span>
+          </button>
+          <button id="qr-result-close" class="qr-result-close" type="button" aria-label="QR の表示を閉じる">×</button>
+        </div>
+
         <div id="zoom-pill-row" class="zoom-pill-row" role="group" aria-label="ズーム倍率">
           <button class="zoom-pill is-active" type="button" data-zoom="1">1×</button>
           <button class="zoom-pill" type="button" data-zoom="2">2</button>
@@ -377,6 +385,10 @@
                 <input id="setting-level" class="ios-switch" type="checkbox" />
               </div>
               <div class="settings-row">
+                <label for="setting-qr-scan">QRコードを読み取る</label>
+                <input id="setting-qr-scan" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
                 <label for="setting-video-audio">動画撮影時にマイク録音</label>
                 <input id="setting-video-audio" class="ios-switch" type="checkbox" checked />
               </div>
@@ -450,6 +462,13 @@
         <button id="gallery-select-btn" class="gallery-nav-btn" type="button">選択</button>
       </header>
 
+      <div id="gallery-filter-bar" class="gallery-filter-bar" role="tablist" aria-label="表示する種類">
+        <button class="gallery-filter-btn is-active" type="button" role="tab" aria-selected="true" data-filter="all">すべて</button>
+        <button class="gallery-filter-btn" type="button" role="tab" aria-selected="false" data-filter="photo">写真</button>
+        <button class="gallery-filter-btn" type="button" role="tab" aria-selected="false" data-filter="video">動画</button>
+        <button class="gallery-filter-btn" type="button" role="tab" aria-selected="false" data-filter="fav">♥ お気に入り</button>
+      </div>
+
       <div id="gallery-unsaved-bar" class="gallery-unsaved-bar" hidden>
         <span id="gallery-unsaved-label" class="gallery-unsaved-label">未保存 0件</span>
         <button id="gallery-save-unsaved-btn" class="gallery-unsaved-btn" type="button">すべて写真へ保存</button>
@@ -462,7 +481,7 @@
             <circle cx="8.5" cy="8.5" r="1.5" />
             <polyline points="21 15 16 10 5 21" />
           </svg>
-          <p>撮影した写真や無音ビデオがここに保存されます</p>
+          <p id="gallery-empty-text">撮影した写真や無音ビデオがここに保存されます</p>
         </div>
         <div id="gallery-grid" class="gallery-grid"></div>
       </div>
