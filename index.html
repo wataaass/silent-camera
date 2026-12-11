@@ -549,6 +549,15 @@
               <line x1="8.5" y1="16.5" x2="13" y2="16.5" />
             </svg>
           </button>
+          <button id="lightbox-scan-btn" class="icon-circle-btn" type="button" aria-label="台形補正" title="台形補正">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 4h12l3 16H3z" />
+              <circle cx="6" cy="4" r="1.6" fill="currentColor" />
+              <circle cx="18" cy="4" r="1.6" fill="currentColor" />
+              <circle cx="21" cy="20" r="1.6" fill="currentColor" />
+              <circle cx="3" cy="20" r="1.6" fill="currentColor" />
+            </svg>
+          </button>
           <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10" />
@@ -580,6 +589,28 @@
     </div>
 
     <!-- OCR / PDF sheet -->
+    <div id="scan-editor" class="scan-editor" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="scan-heading">
+      <header class="scan-header">
+        <button id="scan-skip-btn" class="scan-text-btn" type="button">補正しない</button>
+        <h2 id="scan-heading">台形補正</h2>
+        <button id="scan-apply-btn" class="scan-text-btn is-primary" type="button">補正する</button>
+      </header>
+      <div id="scan-stage" class="scan-stage">
+        <canvas id="scan-canvas" class="scan-canvas"></canvas>
+        <svg id="scan-overlay" class="scan-overlay" aria-hidden="true"><polygon id="scan-poly" class="scan-poly" points="" /></svg>
+        <button class="scan-handle" type="button" aria-label="左上の角"></button>
+        <button class="scan-handle" type="button" aria-label="右上の角"></button>
+        <button class="scan-handle" type="button" aria-label="右下の角"></button>
+        <button class="scan-handle" type="button" aria-label="左下の角"></button>
+        <canvas id="scan-loupe" class="scan-loupe" hidden></canvas>
+      </div>
+      <p id="scan-hint" class="scan-hint" aria-live="polite"></p>
+      <div class="scan-footer">
+        <button id="scan-auto-btn" class="secondary-pill-btn" type="button">自動で合わせる</button>
+        <button id="scan-full-btn" class="secondary-pill-btn" type="button">写真全体</button>
+      </div>
+    </div>
+
     <div id="ocr-modal" class="sheet-modal ocr-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ocr-heading">
       <div class="sheet-panel">
         <div class="sheet-handle"></div>

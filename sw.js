@@ -22,6 +22,8 @@ const PRECACHE_URLS = [
   './js/qr.js',
   './js/ocr.js',
   './js/ocr-worker.js',
+  './js/docscan.js',
+  './js/scan-editor.js',
   './js/gallery.js',
   './js/main.js'
 ];

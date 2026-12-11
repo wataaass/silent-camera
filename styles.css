@@ -2476,3 +2476,155 @@ body {
   line-height: 1;
   cursor: pointer;
 }
+
+/* ── 台形補正 ─────────────────────────────── */
+.scan-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 92;
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.scan-editor.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.scan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(var(--safe-top) + 8px) 8px 8px;
+}
+
+.scan-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.scan-text-btn {
+  min-width: 96px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+}
+
+.scan-text-btn.is-primary {
+  color: var(--accent-yellow);
+  font-weight: 600;
+}
+
+.scan-text-btn:disabled {
+  opacity: 0.4;
+}
+
+.scan-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.scan-canvas {
+  position: absolute;
+}
+
+.scan-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.scan-poly {
+  fill: rgba(255, 214, 10, 0.14);
+  stroke: var(--accent-yellow);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.scan-poly.is-invalid {
+  fill: rgba(255, 59, 48, 0.16);
+  stroke: var(--accent-red);
+}
+
+/* 指で押さえやすいよう、見た目の丸より当たり判定を大きくする */
+.scan-handle {
+  position: absolute;
+  left: -24px;
+  top: -24px;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  touch-action: none;
+  cursor: grab;
+}
+
+.scan-handle::after {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent-yellow);
+  background: rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+.scan-handle.is-dragging::after {
+  background: rgba(255, 214, 10, 0.35);
+}
+
+.scan-handle:focus-visible::after {
+  outline: 2px solid #ffffff;
+  outline-offset: 3px;
+}
+
+.scan-loupe {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.scan-loupe.is-left {
+  right: auto;
+  left: 12px;
+}
+
+.scan-hint {
+  margin: 8px 16px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.scan-footer {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 16px calc(var(--safe-bottom) + 14px);
+}
+
+.scan-footer .secondary-pill-btn {
+  flex: 0 1 auto;
+}
