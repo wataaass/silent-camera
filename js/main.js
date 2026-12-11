@@ -25,12 +25,16 @@ import {
   VideoRecorderController,
   IMAGE_FORMAT_PRESETS,
   makeTimestampFilename,
+  createThumbnailBlob,
+  injectJpegExif,
 } from './capture.js';
 import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
 import { OcrEngine, tidyOcrText } from './ocr.js';
+import { warpDocument } from './docscan.js';
+import { ScanEditor } from './scan-editor.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -269,8 +273,10 @@ class QuietCamApp {
       onToast: (msg) => this.showToast(msg),
       onExportItems: (items) => this._handleExportItems(items),
       onOcrItems: (items) => this._openOcrForItems(items),
+      onCorrectItem: (item) => this._correctLibraryItem(item),
     });
     this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small' });
+    this.scanEditor = new ScanEditor();
     this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
 
@@ -1917,7 +1923,7 @@ class QuietCamApp {
         .then(async () => {
           const record = await encodeSilentPhotoFrame(captured);
           await saveMediaItem(record);
-          if (shotForDocument) this._addDocPage(record);
+          if (shotForDocument) this._addDocPageWithCorrection(record);
           if (this.prefs.autoDownload) {
             downloadMediaItem(record);
           }
@@ -2244,13 +2250,90 @@ class QuietCamApp {
     });
   }
 
-  _addDocPage(record) {
+  /**
+   * 書類モードで撮った写真の台形補正。四隅を確かめてもらい、補正した写真を別に保存して、
+   * それを PDF と文字認識に使う（元の写真はライブラリに残す）。
+   * 撮影の保存の流れは止めず、ページの順番だけ先に確保する。
+   */
+  _addDocPageWithCorrection(record) {
     if (!record?.blob) return;
-    // 撮ったらすぐ裏で認識を始める（PDF を作るときには終わっていることが多い）
-    const job = this.ocr.recognizePage(record.blob);
-    job.catch(() => {});
-    this._docPages.push({ id: record.id, job });
+    const entry = { id: record.id, job: null };
+    entry.job = (async () => {
+      let chosen = record;
+      try {
+        const picked = await this.scanEditor.open(record.blob);
+        if (picked) chosen = await this._saveCorrectedCopy(record, picked);
+      } catch (err) {
+        console.warn('台形補正に失敗', err);
+        this.showToast('台形補正できなかったので、元の写真を使います');
+      }
+      entry.id = chosen.id;
+      return this.ocr.recognizePage(chosen.blob);
+    })();
+    entry.job.catch(() => {});
+    this._docPages.push(entry);
     this._syncDocSessionUI();
+  }
+
+  /** ライブラリの写真を台形補正して、別の写真として保存する */
+  async _correctLibraryItem(item) {
+    if (this.scanEditor.isOpen) return;
+    try {
+      const blob = item.blob || (await getMediaBlob(item.id));
+      if (!blob) throw new Error('写真を読み込めませんでした');
+      const picked = await this.scanEditor.open(blob);
+      if (!picked) return;
+      const saved = await this._saveCorrectedCopy(item, picked);
+      await this.gallery.showItemById(saved.id);
+      this.showToast('補正した写真を保存しました（元の写真も残っています）');
+    } catch (err) {
+      this.showToast(err?.message || '台形補正に失敗しました');
+    }
+  }
+
+  async _saveCorrectedCopy(original, { corners, source }) {
+    let canvas;
+    try {
+      canvas = warpDocument(source, corners, { maxEdge: 3000 });
+    } finally {
+      source.close?.();
+    }
+    try {
+      const createdAt = Date.now();
+      let blob = await new Promise((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('補正した写真を作れませんでした'))), 'image/jpeg', 0.92)
+      );
+      blob = await injectJpegExif(blob, createdAt);
+      const thumbBlob = await createThumbnailBlob(canvas, 280);
+      const record = {
+        id: `photo_${createdAt}_${Math.random().toString(36).slice(2, 8)}`,
+        type: 'photo',
+        mimeType: 'image/jpeg',
+        filename: makeTimestampFilename('jpg'),
+        width: canvas.width,
+        height: canvas.height,
+        size: blob.size,
+        createdAt,
+        filterId: original.filterId,
+        aspectRatio: '補正後',
+        colorSpace: original.colorSpace || 'srgb',
+        enhanced: original.enhanced,
+        framesUsed: original.framesUsed,
+        bestShotFrames: original.bestShotFrames || 0,
+        docCorrected: true,
+        sourceId: original.id,
+        savedToPhotos: false,
+        blob,
+        thumbBlob,
+      };
+      await saveMediaItem(record);
+      if (this.prefs.autoDownload) downloadMediaItem(record);
+      await this.gallery.notifyItemAdded(record);
+      return record;
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 
   _syncDocSessionUI() {

@@ -16,9 +16,10 @@ import {
 import { getFilterById } from './filters.js';
 
 export class GalleryController {
-  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems, onOcrItems }) {
+  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems, onOcrItems, onCorrectItem }) {
     this.onLibraryChange = onLibraryChange;
     this.onOcrItems = onOcrItems;
+    this.onCorrectItem = onCorrectItem;
     this.onExportItems = onExportItems;
     this.onQuickUpdate = onQuickUpdate;
     this.onToast = onToast;
@@ -45,6 +46,7 @@ export class GalleryController {
     this.lightboxInfoBtn = document.getElementById('lightbox-info-btn');
     this.lightboxFavBtn = document.getElementById('lightbox-fav-btn');
     this.lightboxOcrBtn = document.getElementById('lightbox-ocr-btn');
+    this.lightboxScanBtn = document.getElementById('lightbox-scan-btn');
     this.lightboxStageEl = document.getElementById('lightbox-stage');
     this.lightboxImgEl = document.getElementById('lightbox-img');
     this.lightboxVideoEl = document.getElementById('lightbox-video');
@@ -109,6 +111,10 @@ export class GalleryController {
     this.lightboxOcrBtn?.addEventListener('click', () => {
       const item = this.items[this.activeIndex];
       if (item && item.type !== 'video') this.onOcrItems?.([item]);
+    });
+    this.lightboxScanBtn?.addEventListener('click', () => {
+      const item = this.items[this.activeIndex];
+      if (item && item.type !== 'video') this.onCorrectItem?.(item);
     });
     this.gridPdfBtn?.addEventListener('click', () => {
       // 撮った順（古い順）にページを並べる
@@ -594,6 +600,13 @@ export class GalleryController {
     await this._renderLightboxItem();
   }
 
+  /** 拡大表示中なら、その写真に切り替える（一覧が増えて番号がずれたとき用） */
+  async showItemById(id) {
+    if (!this.lightboxEl.classList.contains('is-open')) return;
+    const index = this.items.findIndex((i) => i.id === id);
+    if (index >= 0) await this.openLightbox(index);
+  }
+
   closeLightbox() {
     this._lightboxReqId += 1;
     this.lightboxVideoEl.pause();
@@ -631,6 +644,7 @@ export class GalleryController {
     this.lightboxNextBtn.disabled = this.activeIndex >= this.items.length - 1;
     this._syncFavButton();
     if (this.lightboxOcrBtn) this.lightboxOcrBtn.hidden = item.type === 'video';
+    if (this.lightboxScanBtn) this.lightboxScanBtn.hidden = item.type === 'video';
 
     const filter = getFilterById(item.filterId);
     const mp = item.width && item.height ? ((item.width * item.height) / 1_000_000).toFixed(1) : '—';
@@ -646,6 +660,7 @@ export class GalleryController {
     if (item.enhanced) ispTags.push('スマートHDR');
     if (item.framesUsed && item.framesUsed > 1) ispTags.push(`${item.framesUsed}フレーム合成`);
     if (item.bestShotFrames && item.bestShotFrames > 1) ispTags.push(`ベストショット（${item.bestShotFrames}枚から選択）`);
+    if (item.docCorrected) ispTags.push('台形補正');
     if (ispTags.length === 0) {
       ispTags.push(item.filterId && item.filterId !== 'original' ? 'スタイル適用' : '標準 (ネイティブ)');
     }
