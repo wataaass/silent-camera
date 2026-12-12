@@ -156,10 +156,6 @@ body {
   .top-bar-right {
     gap: 6px;
   }
-
-  .top-bar.has-night .silent-pill-sub {
-    display: none;
-  }
 }
 
 .icon-circle-btn,
@@ -217,54 +213,6 @@ body {
 .icon-circle-btn:active,
 .icon-pill-btn:active {
   transform: scale(0.92);
-}
-
-.silent-pill {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.92);
-  padding: 5px 9px;
-  border-radius: 999px;
-  background: rgba(36, 36, 40, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  white-space: nowrap;
-}
-
-.silent-pill.is-demo {
-  color: var(--accent-yellow);
-  border-color: rgba(255, 214, 10, 0.48);
-}
-
-.chevron-btn {
-  appearance: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(36, 36, 40, 0.96);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, color 0.2s ease;
-}
-
-.chevron-btn svg {
-  width: 17px;
-  height: 17px;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.chevron-btn.is-open {
-  color: var(--accent-yellow);
-  background: rgba(255, 214, 10, 0.15);
-  border-color: rgba(255, 214, 10, 0.4);
-}
-
-.chevron-btn.is-open svg {
-  transform: rotate(180deg);
 }
 
 .quality-badge-btn {
@@ -963,7 +911,8 @@ body {
 
 .tray-quick-row {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 8px;
@@ -980,7 +929,7 @@ body {
   align-items: center;
   gap: 5px;
   height: 32px;
-  padding: 0 11px;
+  padding: 0 9px;
   border-radius: 999px;
   border: 0.5px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
@@ -1235,7 +1184,15 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
+}
+
+/* モード切替に幅を回すため、ライブラリと反転のボタンは 44px（押しやすさの下限）にする */
+.deck-bottom-nav .gallery-thumb-btn,
+.deck-bottom-nav .flip-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
 }
 
 .mode-strip {
@@ -1249,7 +1206,8 @@ body {
   border: 0.5px solid rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
-  max-width: calc(100% - 116px);
+  flex: 0 1 auto;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1263,7 +1221,7 @@ body {
   border: none;
   background: transparent;
   height: 36px;
-  padding: 0 9px;
+  padding: 0 7px;
   border-radius: 999px;
   font-family: var(--font-sans);
   font-size: 12px;
@@ -1484,7 +1442,19 @@ body {
 
   .mode-btn {
     height: 32px;
-    padding: 0 8px;
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+}
+
+/* 幅の狭い画面でも5つのモードとパネルのボタンが切れずに並ぶように */
+@media (max-width: 380px) {
+  .tray-chip-btn {
+    padding: 0 7px;
+  }
+
+  .mode-btn {
+    padding: 0 5px;
     font-size: 11.5px;
   }
 }
@@ -2746,4 +2716,97 @@ body {
 .ocr-actions > [hidden],
 .lightbox-header-actions > [hidden] {
   display: none;
+}
+
+/* 写真を見る画面：文字の機能をまとめたメニュー（下から出る） */
+.text-menu {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.text-menu[hidden] {
+  display: none;
+}
+
+.text-menu-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.text-menu-sheet {
+  position: relative;
+  margin: 0 10px calc(max(var(--safe-bottom), 10px) + 6px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: text-menu-in 0.2s ease-out;
+}
+
+@keyframes text-menu-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+.text-menu-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 14px;
+  background: rgba(44, 44, 48, 0.98);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.text-menu-item:active {
+  background: rgba(70, 70, 76, 0.98);
+}
+
+.text-menu-item svg {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--accent-yellow);
+}
+
+.text-menu-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.text-menu-label strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.text-menu-label small {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.text-menu-cancel {
+  appearance: none;
+  min-height: 52px;
+  border: none;
+  border-radius: 14px;
+  background: rgba(28, 28, 30, 0.98);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
 }

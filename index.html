@@ -32,14 +32,8 @@
           </svg>
           <span id="flash-badge-label" class="icon-pill-sub">オフ</span>
         </button>
-        <span id="silent-status-pill" class="silent-pill" title="OSシャッターAPIを使わない完全無音キャプチャ">無音<span id="silent-pill-sub" class="silent-pill-sub"> · SILENT</span></span>
       </div>
 
-      <button id="chevron-toggle-btn" class="chevron-btn" type="button" aria-label="詳細コントロールを開く" aria-expanded="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="18 15 12 9 6 15" />
-        </svg>
-      </button>
 
       <div class="top-bar-right">
         <button id="night-btn" class="icon-circle-btn night-btn" type="button" aria-label="ナイトモード" aria-pressed="false" title="ナイトモード" hidden>
@@ -128,7 +122,6 @@
             <p id="permission-desc">ブラウザのカメラアクセスを許可すると高画質・無音撮影を開始できます。</p>
             <div class="permission-actions">
               <button id="retry-camera-btn" class="primary-pill-btn" type="button">カメラを再試行</button>
-              <button id="demo-camera-btn" class="secondary-pill-btn" type="button">デモカメラで試す</button>
             </div>
           </div>
         </div>
@@ -172,19 +165,11 @@
       <div class="tray-quick-row">
         <button id="tray-pro-isp-btn" class="tray-chip-btn" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /></svg>
-          <span class="tray-chip-value">スマート補正</span>
-        </button>
-        <button id="tray-flash-btn" class="tray-chip-btn" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>
-          <span class="tray-chip-value">フラッシュオフ</span>
-        </button>
-        <button id="tray-aspect-btn" class="tray-chip-btn" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2" /></svg>
-          <span class="tray-chip-value">4:3</span>
+          <span class="tray-chip-value">HDR補正</span>
         </button>
         <button id="tray-timer-btn" class="tray-chip-btn" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8" /><polyline points="12 9 12 13 14.5 14.5" /><line x1="9" y1="2" x2="15" y2="2" /></svg>
-          <span class="tray-chip-value">オフ</span>
+          <span class="tray-chip-value">タイマー</span>
         </button>
         <button id="tray-grid-btn" class="tray-chip-btn" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" /><line x1="15" y1="3" x2="15" y2="21" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="3" y1="15" x2="21" y2="15" /></svg>
@@ -297,6 +282,129 @@
 
         <div class="sheet-body">
           <section class="settings-group">
+            <h3 class="settings-group-title">撮影</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-still-shutter">静止待ちシャッター</label>
+                <input id="setting-still-shutter" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <label for="setting-night-auto">暗いとき自動でナイトモード</label>
+                <input id="setting-night-auto" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-best-shot">ベストショット選択（ブレの少ない1枚）</label>
+                <input id="setting-best-shot" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-grid">グリッド（三分割線）</label>
+                <input id="setting-grid" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <label for="setting-level">水平器（電子レベル）</label>
+                <input id="setting-level" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <label for="setting-qr-scan">QRコードを読み取る</label>
+                <input id="setting-qr-scan" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-mirror-front">前面カメラを左右反転</label>
+                <input id="setting-mirror-front" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <label for="setting-video-audio">動画撮影時にマイク録音</label>
+                <input id="setting-video-audio" class="ios-switch" type="checkbox" checked />
+              </div>
+            </div>
+            <p class="settings-hint">
+              ※ 静止待ちシャッターは、端末の揺れが収まった瞬間に撮影します（最大0.8秒待機）。ナイトモードは、暗いときに数コマを重ねて明るく撮ります。どちらも撮影画面右上のボタンでその場で切り替えられます。ベストショット選択は、シャッター直後の数コマから最もブレの少ない1枚を残します（連写・ナイトモードのときは使いません）。
+            </p>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">画質</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-resolution">解像度</label>
+                <select id="setting-resolution" class="ios-select">
+                  <option value="max">高画質・滑らか (30fps優先)</option>
+                  <option value="hd">標準高画質 (FHD 1440p)</option>
+                  <option value="ultra">最高解像度 (4K / 速度低下あり)</option>
+                  <option value="std">軽量・省電力 (HD 960p)</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <label for="setting-format">保存形式</label>
+                <select id="setting-format" class="ios-select">
+                  <option value="jpeg98">JPEG 最高画質 (98%)</option>
+                  <option value="png">PNG (無劣化・大容量)</option>
+                  <option value="jpeg90">JPEG 標準 (90%)</option>
+                </select>
+              </div>
+              <div id="setting-lens-row" class="settings-row" hidden>
+                <label for="setting-lens-select">背面レンズ選択</label>
+                <select id="setting-lens-select" class="ios-select"></select>
+              </div>
+              <div class="settings-row">
+                <label for="setting-smart-enhance">スマートHDR補正</label>
+                <input id="setting-smart-enhance" class="ios-switch" type="checkbox" />
+              </div>
+              <div class="settings-row">
+                <span>画質エンジン</span>
+                <strong id="settings-sensor-info" class="settings-meta">—</strong>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">文字認識</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-ocr-accurate">高精度モード</label>
+                <input id="setting-ocr-accurate" class="ios-switch" type="checkbox" />
+              </div>
+            </div>
+            <p class="settings-hint">
+              ※ 大きい認識データ（約150MB）を使い、読み間違いを少し減らします。そのぶん認識に時間がかかります（目安は通常の3〜4倍）。オンにして初めて文字認識を使うときに、データをダウンロードします。
+            </p>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">保存</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <label for="setting-auto-delete">保存後にアプリ内から自動削除</label>
+                <input id="setting-auto-delete" class="ios-switch" type="checkbox" checked />
+              </div>
+              <div class="settings-row">
+                <span>アプリ内保存容量</span>
+                <strong id="settings-storage-info" class="settings-meta">0件（0 B）</strong>
+              </div>
+              <button id="settings-clear-all-btn" class="settings-action-btn is-danger" type="button">
+                保存済みメディアをすべて削除
+              </button>
+            </div>
+            <p class="settings-hint">
+              ※ ライブラリから「保存 / 共有」やダウンロードをした写真・動画を、アプリ内ライブラリから自動で削除します。♥ お気に入りにした項目は削除されません。
+            </p>
+            <p class="settings-hint">
+              ※ iPhoneをお使いの場合、撮影した写真は自動でアプリ内ライブラリに保存されます。ライブラリを開き「カメラロールに保存 / 共有」→「画像を保存」（複数枚は右上「選択」→「保存 / 共有」）からiPhoneの写真アプリへ保存できます。
+            </p>
+          </section>
+
+          <section class="settings-group">
+            <h3 class="settings-group-title">その他</h3>
+            <div class="settings-card">
+              <div class="settings-row">
+                <span>アプリのバージョン</span>
+                <strong id="settings-version" class="settings-meta">-</strong>
+              </div>
+              <button id="settings-update-check-btn" class="settings-action-btn" type="button">
+                新しいバージョンを確認
+              </button>
+              <p id="settings-update-status" class="settings-update-status" role="status" aria-live="polite" hidden></p>
+            </div>
             <details id="usage-guide-details" class="settings-card usage-guide-details">
               <summary id="usage-guide-summary" class="usage-guide-summary">
                 <span class="usage-guide-icon" aria-hidden="true">
@@ -341,117 +449,6 @@
           </section>
 
           <section class="settings-group">
-            <h3 class="settings-group-title">画質・フォーマット</h3>
-            <div class="settings-card">
-              <div class="settings-row">
-                <label for="setting-resolution">解像度</label>
-                <select id="setting-resolution" class="ios-select">
-                  <option value="max">高画質・滑らか (30fps優先)</option>
-                  <option value="hd">標準高画質 (FHD 1440p)</option>
-                  <option value="ultra">最高解像度 (4K / 速度低下あり)</option>
-                  <option value="std">軽量・省電力 (HD 960p)</option>
-                </select>
-              </div>
-              <div class="settings-row">
-                <label for="setting-format">保存形式</label>
-                <select id="setting-format" class="ios-select">
-                  <option value="jpeg98">JPEG 最高画質 (98%)</option>
-                  <option value="png">PNG (無劣化・大容量)</option>
-                  <option value="jpeg90">JPEG 標準 (90%)</option>
-                </select>
-              </div>
-              <div id="setting-lens-row" class="settings-row" hidden>
-                <label for="setting-lens-select">背面レンズ選択</label>
-                <select id="setting-lens-select" class="ios-select"></select>
-              </div>
-            </div>
-          </section>
-
-          <section class="settings-group">
-            <h3 class="settings-group-title">画質・色彩エンジン</h3>
-            <div class="settings-card">
-              <div class="settings-row">
-                <label for="setting-smart-enhance">スマートHDR補正</label>
-                <input id="setting-smart-enhance" class="ios-switch" type="checkbox" />
-              </div>
-              <div class="settings-row">
-                <label for="setting-night-auto">暗いとき自動でナイトモード</label>
-                <input id="setting-night-auto" class="ios-switch" type="checkbox" checked />
-              </div>
-              <div class="settings-row">
-                <label for="setting-best-shot">ベストショット選択（ブレの少ない1枚）</label>
-                <input id="setting-best-shot" class="ios-switch" type="checkbox" checked />
-              </div>
-              <div class="settings-row">
-                <label for="setting-still-shutter">静止待ちシャッター</label>
-                <input id="setting-still-shutter" class="ios-switch" type="checkbox" />
-              </div>
-              <div class="settings-row">
-                <span>画質エンジン</span>
-                <strong id="settings-sensor-info" class="settings-meta">—</strong>
-              </div>
-            </div>
-            <p class="settings-hint">
-              ※ ベストショット選択は、シャッター直後の数コマから最もブレの少ない1枚を残します（連写・マルチフレーム低減のときは使いません）。静止待ちシャッターは、端末の揺れが収まった瞬間に撮影します（最大0.8秒待機）。撮影画面右上のボタンでもオン / オフできます。
-            </p>
-          </section>
-
-          <section class="settings-group">
-            <h3 class="settings-group-title">構図・カメラ操作</h3>
-            <div class="settings-card">
-              <div class="settings-row">
-                <label for="setting-mirror-front">前面カメラを左右反転</label>
-                <input id="setting-mirror-front" class="ios-switch" type="checkbox" checked />
-              </div>
-              <div class="settings-row">
-                <label for="setting-grid">グリッド（三分割線）</label>
-                <input id="setting-grid" class="ios-switch" type="checkbox" />
-              </div>
-              <div class="settings-row">
-                <label for="setting-level">水平器（電子レベル）</label>
-                <input id="setting-level" class="ios-switch" type="checkbox" />
-              </div>
-              <div class="settings-row">
-                <label for="setting-qr-scan">QRコードを読み取る</label>
-                <input id="setting-qr-scan" class="ios-switch" type="checkbox" checked />
-              </div>
-              <div class="settings-row">
-                <label for="setting-video-audio">動画撮影時にマイク録音</label>
-                <input id="setting-video-audio" class="ios-switch" type="checkbox" checked />
-              </div>
-            </div>
-            <p class="settings-hint">
-              ※ iPhoneをお使いの場合、撮影した写真は自動でアプリ内ライブラリに保存されます。ライブラリを開き「カメラロールに保存 / 共有」→「画像を保存」（複数枚は右上「選択」→「保存 / 共有」）からiPhoneの写真アプリへ保存できます。
-            </p>
-          </section>
-
-          <section class="settings-group">
-            <h3 class="settings-group-title">文字認識</h3>
-            <div class="settings-card">
-              <div class="settings-row">
-                <label for="setting-ocr-accurate">高精度モード</label>
-                <input id="setting-ocr-accurate" class="ios-switch" type="checkbox" />
-              </div>
-            </div>
-            <p class="settings-hint">
-              ※ 大きい認識データ（約150MB）を使い、読み間違いを少し減らします。そのぶん認識に時間がかかります（目安は通常の3〜4倍）。オンにして初めて文字認識を使うときに、データをダウンロードします。
-            </p>
-          </section>
-
-          <section class="settings-group">
-            <h3 class="settings-group-title">未保存・自動削除</h3>
-            <div class="settings-card">
-              <div class="settings-row">
-                <label for="setting-auto-delete">保存後にアプリ内から自動削除</label>
-                <input id="setting-auto-delete" class="ios-switch" type="checkbox" checked />
-              </div>
-            </div>
-            <p class="settings-hint">
-              ※ ライブラリから「保存 / 共有」やダウンロードをした写真・動画を、アプリ内ライブラリから自動で削除します。♥ お気に入りにした項目は削除されません。
-            </p>
-          </section>
-
-          <section class="settings-group">
             <h3 class="settings-group-title">ホーム画面に追加（アプリ化・無料）</h3>
             <div class="settings-card">
               <button id="pwa-install-btn" class="settings-action-btn is-accent" type="button" hidden>
@@ -465,30 +462,6 @@
                 <strong>Android (Chrome)</strong>
                 <span>右上のメニュー「⋮」→「ホーム画面に追加」または「アプリをインストール」を選択してください。</span>
               </div>
-            </div>
-          </section>
-
-          <section class="settings-group">
-            <h3 class="settings-group-title">ライブラリ・テスト</h3>
-            <div class="settings-card">
-              <div class="settings-row">
-                <span>アプリ内保存容量</span>
-                <strong id="settings-storage-info" class="settings-meta">0件（0 B）</strong>
-              </div>
-              <div class="settings-row">
-                <span>アプリのバージョン</span>
-                <strong id="settings-version" class="settings-meta">-</strong>
-              </div>
-              <button id="settings-update-check-btn" class="settings-action-btn" type="button">
-                新しいバージョンを確認
-              </button>
-              <p id="settings-update-status" class="settings-update-status" role="status" aria-live="polite" hidden></p>
-              <button id="settings-clear-all-btn" class="settings-action-btn is-danger" type="button">
-                保存済みメディアをすべて削除
-              </button>
-              <button id="settings-demo-toggle-btn" class="settings-action-btn" type="button">
-                デモカメラを起動
-              </button>
             </div>
           </section>
         </div>
@@ -548,29 +521,13 @@
                 <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z" />
               </svg>
             </button>
-            <button id="lightbox-ocr-btn" class="icon-circle-btn" type="button" aria-label="文字認識・PDF" title="文字認識・PDF">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-              <polyline points="14 3 14 8 19 8" />
-              <line x1="8.5" y1="13" x2="15.5" y2="13" />
-              <line x1="8.5" y1="16.5" x2="13" y2="16.5" />
-            </svg>
-          </button>
-          <button id="lightbox-region-btn" class="icon-circle-btn" type="button" aria-label="範囲を選んで文字認識" title="範囲を選んで文字認識">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3" />
-              <path d="M8.5 9h7M12 9v7" />
-            </svg>
-          </button>
-          <button id="lightbox-scan-btn" class="icon-circle-btn" type="button" aria-label="台形補正" title="台形補正">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 4h12l3 16H3z" />
-              <circle cx="6" cy="4" r="1.6" fill="currentColor" />
-              <circle cx="18" cy="4" r="1.6" fill="currentColor" />
-              <circle cx="21" cy="20" r="1.6" fill="currentColor" />
-              <circle cx="3" cy="20" r="1.6" fill="currentColor" />
-            </svg>
-          </button>
+            <button id="lightbox-text-btn" class="icon-circle-btn" type="button" aria-label="文字を読む・台形補正" aria-haspopup="menu" aria-expanded="false" title="文字">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 7V5h16v2" />
+                <path d="M12 5v14" />
+                <path d="M9 19h6" />
+              </svg>
+            </button>
           <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10" />
@@ -580,6 +537,40 @@
             </button>
           </div>
         </header>
+
+        <!-- 文字の機能（文字認識・範囲を選んで読む・台形補正）をまとめたメニュー -->
+        <div id="lightbox-text-menu" class="text-menu" hidden>
+          <div class="text-menu-backdrop" data-text-menu-close></div>
+          <div class="text-menu-sheet" role="menu" aria-label="文字">
+          <button id="lightbox-ocr-btn" class="text-menu-item" type="button" role="menuitem">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 3 14 8 19 8" />
+              <line x1="8.5" y1="13" x2="15.5" y2="13" />
+              <line x1="8.5" y1="16.5" x2="13" y2="16.5" />
+            </svg>
+            <span class="text-menu-label"><strong>文字を読む・PDF</strong><small>写真全体の文字を読み取ります</small></span>
+          </button>
+          <button id="lightbox-region-btn" class="text-menu-item" type="button" role="menuitem">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3" />
+              <path d="M8.5 9h7M12 9v7" />
+            </svg>
+            <span class="text-menu-label"><strong>範囲を選んで読む</strong><small>四隅を動かして、読みたいところだけ</small></span>
+          </button>
+          <button id="lightbox-scan-btn" class="text-menu-item" type="button" role="menuitem">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 4h12l3 16H3z" />
+              <circle cx="6" cy="4" r="1.6" fill="currentColor" />
+              <circle cx="18" cy="4" r="1.6" fill="currentColor" />
+              <circle cx="21" cy="20" r="1.6" fill="currentColor" />
+              <circle cx="3" cy="20" r="1.6" fill="currentColor" />
+            </svg>
+            <span class="text-menu-label"><strong>台形補正</strong><small>斜めに写った書類をまっすぐに直します</small></span>
+          </button>
+          <button class="text-menu-cancel" type="button" data-text-menu-close>キャンセル</button>
+          </div>
+        </div>
 
         <div id="lightbox-stage" class="lightbox-stage">
           <button id="lightbox-prev-btn" class="lightbox-step-btn is-prev" type="button" aria-label="前へ">‹</button>

@@ -49,6 +49,8 @@ export class GalleryController {
     this.lightboxOcrBtn = document.getElementById('lightbox-ocr-btn');
     this.lightboxScanBtn = document.getElementById('lightbox-scan-btn');
     this.lightboxRegionBtn = document.getElementById('lightbox-region-btn');
+    this.lightboxTextBtn = document.getElementById('lightbox-text-btn');
+    this.lightboxTextMenu = document.getElementById('lightbox-text-menu');
     this.lightboxStageEl = document.getElementById('lightbox-stage');
     this.lightboxImgEl = document.getElementById('lightbox-img');
     this.lightboxVideoEl = document.getElementById('lightbox-video');
@@ -110,6 +112,17 @@ export class GalleryController {
     this.lightboxBackBtn.addEventListener('click', () => this.closeLightbox());
     this.lightboxInfoBtn.addEventListener('click', () => this.toggleInfoDrawer());
     this.lightboxFavBtn?.addEventListener('click', () => this._toggleFavoriteCurrent());
+    // 文字の機能はひとつのメニューにまとめている。項目を選んだら閉じてから実行する
+    this.lightboxTextBtn?.addEventListener('click', () => this._setTextMenu(!this._textMenuOpen));
+    this.lightboxTextMenu?.querySelectorAll('[data-text-menu-close], .text-menu-item').forEach((el) => {
+      el.addEventListener('click', () => this._setTextMenu(false));
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this._textMenuOpen) {
+        e.stopPropagation();
+        this._setTextMenu(false);
+      }
+    }, true);
     this.lightboxOcrBtn?.addEventListener('click', () => {
       const item = this.items[this.activeIndex];
       if (item && item.type !== 'video') this.onOcrItems?.([item]);
@@ -613,7 +626,16 @@ export class GalleryController {
     if (index >= 0) await this.openLightbox(index);
   }
 
+  _setTextMenu(open) {
+    if (!this.lightboxTextMenu) return;
+    this._textMenuOpen = Boolean(open);
+    this.lightboxTextMenu.hidden = !this._textMenuOpen;
+    this.lightboxTextBtn?.setAttribute('aria-expanded', this._textMenuOpen ? 'true' : 'false');
+    if (this._textMenuOpen) this.lightboxTextMenu.querySelector('.text-menu-item')?.focus();
+  }
+
   closeLightbox() {
+    this._setTextMenu(false);
     this._lightboxReqId += 1;
     this.lightboxVideoEl.pause();
     this.lightboxVideoEl.removeAttribute('src');
@@ -649,9 +671,8 @@ export class GalleryController {
     this.lightboxPrevBtn.disabled = this.activeIndex <= 0;
     this.lightboxNextBtn.disabled = this.activeIndex >= this.items.length - 1;
     this._syncFavButton();
-    if (this.lightboxOcrBtn) this.lightboxOcrBtn.hidden = item.type === 'video';
-    if (this.lightboxScanBtn) this.lightboxScanBtn.hidden = item.type === 'video';
-    if (this.lightboxRegionBtn) this.lightboxRegionBtn.hidden = item.type === 'video';
+    if (this.lightboxTextBtn) this.lightboxTextBtn.hidden = item.type === 'video';
+    if (item.type === 'video') this._setTextMenu(false);
 
     const filter = getFilterById(item.filterId);
     const mp = item.width && item.height ? ((item.width * item.height) / 1_000_000).toFixed(1) : '—';
