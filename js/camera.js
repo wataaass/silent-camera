@@ -30,9 +30,6 @@ export class CameraController {
     this.torchSupported = false;
     this.aeAfLocked = false;
 
-    this.isDemoMode = false;
-    this._demoRaf = null;
-    this._demoCanvas = null;
     this._afReturnTimer = null;
     this._onTrackEnded = null;
   }
@@ -42,7 +39,6 @@ export class CameraController {
   }
 
   isStreamHealthy() {
-    if (this.isDemoMode) return true;
     return Boolean(
       this.stream &&
         this.stream.active &&
@@ -84,7 +80,6 @@ export class CameraController {
       maxHwZoom: this.hardwareZoomRange?.max ?? 1.0,
       torchSupported: this.torchSupported,
       hasHardwareEv: Boolean(this.exposureRange),
-      isDemoMode: this.isDemoMode,
       label: this.track?.label || '',
     };
   }
@@ -93,15 +88,6 @@ export class CameraController {
     if (this._afReturnTimer) {
       clearTimeout(this._afReturnTimer);
       this._afReturnTimer = null;
-    }
-    if (this._demoRaf) {
-      cancelAnimationFrame(this._demoRaf);
-      this._demoRaf = null;
-    }
-    if (this._demoCanvas) {
-      this._demoCanvas.width = 0;
-      this._demoCanvas.height = 0;
-      this._demoCanvas = null;
     }
     this.torchEnabled = false;
     if (this.stream) {
@@ -127,16 +113,12 @@ export class CameraController {
     }
   }
 
-  async startCamera({ facingMode, resolutionPreset, deviceId, demo = false } = {}) {
+  async startCamera({ facingMode, resolutionPreset, deviceId } = {}) {
     if (facingMode) this.facingMode = facingMode;
     if (resolutionPreset) this.resolutionPreset = resolutionPreset;
     if (deviceId !== undefined) this.preferredDeviceId = deviceId;
 
     this.stopCamera();
-
-    if (demo) {
-      return this.startDemoStream();
-    }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const err = new Error('このブラウザではカメラAPIが利用できません（HTTPS環境が必要です）。');
@@ -144,7 +126,6 @@ export class CameraController {
       throw err;
     }
 
-    this.isDemoMode = false;
     const preset = RESOLUTION_PRESETS[this.resolutionPreset] || RESOLUTION_PRESETS.max;
 
     const videoConstraints = {
@@ -205,7 +186,7 @@ export class CameraController {
       boundTrack.addEventListener(
         'ended',
         () => {
-          if (this.track === boundTrack && !this.isDemoMode) {
+          if (this.track === boundTrack) {
             this._onTrackEnded?.();
           }
         },
@@ -229,7 +210,6 @@ export class CameraController {
     await this.setZoom(clampedInitialZoom);
 
     return {
-      isDemoMode: false,
       width: this.videoEl.videoWidth,
       height: this.videoEl.videoHeight,
       minZoom: this.minZoom,
@@ -415,7 +395,7 @@ export class CameraController {
     const clamped = Math.max(minZ, Math.min(8.0, Number(targetZoom) || 1.0));
     this.zoom = clamped;
 
-    if (this.hardwareZoomRange && this.track && !this.isDemoMode) {
+    if (this.hardwareZoomRange && this.track) {
       const hwTarget = Math.max(
         this.hardwareZoomRange.min,
         Math.min(this.hardwareZoomRange.max, clamped)
@@ -436,7 +416,7 @@ export class CameraController {
   }
 
   async setFocusPoint(normX, normY, { mirror = false } = {}) {
-    if (!this.track || this.isDemoMode) return false;
+    if (!this.track) return false;
     if (this._afReturnTimer) {
       clearTimeout(this._afReturnTimer);
       this._afReturnTimer = null;
@@ -490,7 +470,7 @@ export class CameraController {
     this.evOffset = clampedEv;
     let appliedHardware = false;
 
-    if (this.track && this.exposureRange && !this.isDemoMode) {
+    if (this.track && this.exposureRange) {
       const hwVal = Math.max(
         this.exposureRange.min,
         Math.min(this.exposureRange.max, clampedEv)
@@ -516,7 +496,7 @@ export class CameraController {
       this._afReturnTimer = null;
     }
     this.aeAfLocked = Boolean(locked);
-    if (!this.track || this.isDemoMode) return this.aeAfLocked;
+    if (!this.track) return this.aeAfLocked;
 
     const advanced = [];
     const targetMode = this.aeAfLocked ? 'manual' : 'continuous';
@@ -544,7 +524,7 @@ export class CameraController {
   }
 
   async setTorch(enabled) {
-    if (!this.track || !this.torchSupported || this.isDemoMode) {
+    if (!this.track || !this.torchSupported) {
       this.torchEnabled = false;
       return false;
     }
@@ -556,229 +536,5 @@ export class CameraController {
       this.torchEnabled = false;
       return false;
     }
-  }
-
-  async startDemoStream() {
-    this.stopCamera();
-    this.isDemoMode = true;
-    this.minZoom = 1.0;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 1440;
-    canvas.height = 1920;
-    this._demoCanvas = canvas;
-    const ctx = canvas.getContext('2d');
-
-    const bokehOrbs = Array.from({ length: 18 }, (_, i) => ({
-      x: ((i * 197) % 1300) + 70,
-      y: ((i * 263) % 1050) + 180,
-      r: 22 + (i % 5) * 18,
-      speed: 0.4 + (i % 4) * 0.22,
-      phase: i * 1.1,
-      warm: i % 3 !== 0,
-    }));
-
-    const stars = Array.from({ length: 28 }, (_, i) => ({
-      x: ((i * 313) % 1380) + 30,
-      y: ((i * 179) % 420) + 40,
-      r: 1.2 + (i % 3) * 0.9,
-      phase: i * 0.85,
-    }));
-
-    const drawFrame = (now) => {
-      const t = (now || performance.now()) * 0.001;
-      const w = canvas.width;
-      const h = canvas.height;
-
-      // Sky gradient (twilight golden-hour to deep midnight sapphire)
-      const sky = ctx.createLinearGradient(0, 0, 0, h * 0.68);
-      sky.addColorStop(0, '#071124');
-      sky.addColorStop(0.36, '#1a325c');
-      sky.addColorStop(0.68, '#664a6d');
-      sky.addColorStop(0.90, '#d27a52');
-      sky.addColorStop(1, '#f8be6f');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle upper-sky starlight for shadow/noise & sharpening evaluation
-      for (const st of stars) {
-        const alpha = 0.25 + 0.3 * Math.sin(t * 1.1 + st.phase);
-        ctx.fillStyle = `rgba(220, 236, 255, ${alpha.toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Subtle glowing horizon sun / moon aura
-      const sunX = w * (this.facingMode === 'user' ? 0.34 : 0.62) + Math.sin(t * 0.25) * 18;
-      const sunY = h * 0.56;
-      const sunGlow = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 410);
-      sunGlow.addColorStop(0, 'rgba(255, 246, 215, 0.98)');
-      sunGlow.addColorStop(0.16, 'rgba(255, 200, 122, 0.62)');
-      sunGlow.addColorStop(0.5, 'rgba(235, 118, 88, 0.2)');
-      sunGlow.addColorStop(1, 'rgba(235, 118, 88, 0)');
-      ctx.fillStyle = sunGlow;
-      ctx.fillRect(0, 0, w, h);
-
-      // Soft twilight cloud wisps catching warm horizon bounce
-      for (let c = 0; c < 4; c++) {
-        const cx = ((c * 390 + t * (8 + c * 2)) % (w + 400)) - 200;
-        const cy = h * (0.28 + c * 0.06);
-        const cloudGrad = ctx.createLinearGradient(cx - 180, cy, cx + 180, cy + 28);
-        cloudGrad.addColorStop(0, 'rgba(255, 210, 165, 0)');
-        cloudGrad.addColorStop(0.5, 'rgba(255, 198, 154, 0.16)');
-        cloudGrad.addColorStop(1, 'rgba(255, 210, 165, 0)');
-        ctx.fillStyle = cloudGrad;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, 210, 22 + c * 4, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Distant soft layered mountain silhouettes
-      ctx.fillStyle = '#18243b';
-      ctx.beginPath();
-      ctx.moveTo(0, h * 0.66);
-      ctx.lineTo(w * 0.2, h * 0.54);
-      ctx.lineTo(w * 0.44, h * 0.61);
-      ctx.lineTo(w * 0.72, h * 0.51);
-      ctx.lineTo(w, h * 0.60);
-      ctx.lineTo(w, h * 0.72);
-      ctx.lineTo(0, h * 0.72);
-      ctx.closePath();
-      ctx.fill();
-
-      // Foreground architectural skyline silhouette with fine detail & warm/cool lights
-      const towers = [
-        [40, 0.56, 110],
-        [170, 0.48, 120],
-        [310, 0.58, 95],
-        [430, 0.44, 140],
-        [595, 0.53, 105],
-        [810, 0.46, 150],
-        [985, 0.54, 115],
-        [1130, 0.42, 130],
-        [1285, 0.51, 125],
-      ];
-      const baseLine = h * 0.67;
-      for (let ti = 0; ti < towers.length; ti++) {
-        const [tx, topRatio, tw] = towers[ti];
-        const ty = h * topRatio;
-        ctx.fillStyle = '#0e1422';
-        ctx.fillRect(tx, ty, tw, baseLine - ty);
-
-        // Crisp architectural roof edge & spire detail
-        ctx.fillStyle = 'rgba(255, 215, 165, 0.24)';
-        ctx.fillRect(tx, ty, tw, 3);
-        if (ti % 2 === 1) {
-          ctx.fillStyle = '#141d31';
-          ctx.fillRect(tx + tw * 0.48, ty - 42, 4, 42);
-          ctx.fillStyle = 'rgba(255, 110, 96, 0.85)';
-          ctx.beginPath();
-          ctx.arc(tx + tw * 0.48 + 2, ty - 44, 4, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // Warm & cool interior window lights for vibrance & detail testing
-        for (let wy = ty + 24; wy < baseLine - 24; wy += 28) {
-          for (let wx = tx + 14; wx < tx + tw - 16; wx += 22) {
-            const hash = (wx * 13 + wy * 7 + ti * 5) % 13;
-            if (hash > 4) {
-              ctx.fillStyle =
-                hash === 12
-                  ? 'rgba(130, 224, 255, 0.68)'
-                  : hash === 11
-                  ? 'rgba(255, 155, 110, 0.72)'
-                  : 'rgba(255, 228, 162, 0.65)';
-              ctx.fillRect(wx, wy, 10, 14);
-            }
-          }
-        }
-      }
-
-      // Waterfront promenade railing (high-frequency detail line)
-      ctx.fillStyle = '#151c2e';
-      ctx.fillRect(0, baseLine - 6, w, 10);
-      ctx.fillStyle = 'rgba(255, 210, 160, 0.22)';
-      ctx.fillRect(0, baseLine - 6, w, 2);
-
-      // Reflective harbor water in bottom third
-      const water = ctx.createLinearGradient(0, baseLine, 0, h);
-      water.addColorStop(0, '#121c33');
-      water.addColorStop(0.5, '#0b1120');
-      water.addColorStop(1, '#060911');
-      ctx.fillStyle = water;
-      ctx.fillRect(0, baseLine, w, h - baseLine);
-
-      // Gentle sun reflection shimmer across water
-      for (let i = 0; i < 26; i++) {
-        const ry = baseLine + 16 + i * 22;
-        const spread = 52 + i * 9;
-        const rx = sunX - spread * 0.5 + Math.sin(t * 1.4 + i * 0.7) * 14;
-        ctx.fillStyle = `rgba(255, 208, 138, ${Math.max(0.05, 0.36 - i * 0.012)})`;
-        ctx.fillRect(rx, ry, spread, 5);
-      }
-
-      // Soft floating bokeh circles for optical depth testing
-      for (const orb of bokehOrbs) {
-        const ox = orb.x + Math.sin(t * orb.speed + orb.phase) * 28;
-        const oy = orb.y + Math.cos(t * orb.speed * 0.8 + orb.phase) * 22;
-        ctx.beginPath();
-        ctx.arc(ox, oy, orb.r, 0, Math.PI * 2);
-        ctx.fillStyle = orb.warm ? 'rgba(255, 214, 130, 0.14)' : 'rgba(130, 200, 255, 0.12)';
-        ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = orb.warm ? 'rgba(255, 230, 170, 0.24)' : 'rgba(170, 220, 255, 0.2)';
-        ctx.stroke();
-      }
-
-      // Subtle foreground focal lens ring
-      const centerX = w * 0.5;
-      const centerY = h * 0.65;
-      ctx.save();
-      ctx.translate(centerX, centerY);
-      ctx.rotate(Math.sin(t * 0.5) * 0.02);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, -140, 110, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      // Subtle live stamp at top margin so it never collides with bottom zoom pills
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
-      ctx.font = '600 20px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(
-        this.facingMode === 'user' ? 'STUDIO DEMO · FRONT CAM' : 'STUDIO DEMO · PRO ISP LENS',
-        w * 0.5,
-        52
-      );
-
-      this._demoRaf = requestAnimationFrame(drawFrame);
-    };
-
-    drawFrame(performance.now());
-
-    this.stream = canvas.captureStream(30);
-    this.track = this.stream.getVideoTracks()[0] || null;
-    this.videoEl.muted = true;
-    this.videoEl.playsInline = true;
-    this.videoEl.autoplay = true;
-    this.videoEl.srcObject = this.stream;
-    await this._waitForVideoReady();
-
-    this.torchSupported = false;
-    this.hardwareZoomRange = null;
-    this.exposureRange = null;
-    await this.setZoom(Math.max(1.0, this.zoom));
-
-    return {
-      isDemoMode: true,
-      width: canvas.width,
-      height: canvas.height,
-      minZoom: 1.0,
-      torchSupported: false,
-      rearCameras: [],
-    };
   }
 }

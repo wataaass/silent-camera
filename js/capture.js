@@ -239,7 +239,6 @@ export async function grabSilentPhotoFrame({
   night = null, // { frames, level, onProgress } のときナイトモードで重ねる
   sceneStats = null,
   ispRenderer = null,
-  isDemoMode = false,
   isBurst = false,
   bestShot = false,
 }) {
@@ -258,7 +257,7 @@ export async function grabSilentPhotoFrame({
     sceneStats,
   });
 
-  const useNight = Boolean(night && night.frames > 1 && !isBurst && !isDemoMode);
+  const useNight = Boolean(night && night.frames > 1 && !isBurst);
   const pureIdentity = isIdentityUniforms(uniforms);
 
   const snapshotCanvas = document.createElement('canvas');
@@ -271,13 +270,13 @@ export async function grabSilentPhotoFrame({
   let rendered = false;
 
   // ベストショット選択: 直後の数フレームから最もブレの少ない1枚を元画像にする
-  // （連写・デモ・マルチフレーム合成のときは使わない）
+  // （連写・ナイトモードのときは使わない）
   let bestFrame = null;
   let frameSource = videoEl;
   let frameW = vw;
   let frameH = vh;
   let frameRect = cropRect;
-  const useBestShot = Boolean(bestShot && !isBurst && !isDemoMode && !useNight);
+  const useBestShot = Boolean(bestShot && !isBurst && !useNight);
 
   try {
     if (useBestShot) {

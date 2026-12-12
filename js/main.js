@@ -306,7 +306,6 @@ class QuietCamApp {
       // Top bar
       flashBtn: $('flash-btn'),
       flashBadge: $('flash-badge-label'),
-      silentPill: $('silent-status-pill'),
       qualityBadgeBtn: $('quality-badge-btn'),
       settingsBtn: $('settings-btn'),
       recTimerPill: $('rec-timer-pill'),
@@ -329,7 +328,6 @@ class QuietCamApp {
       permTitle: $('permission-title'),
       permDesc: $('permission-desc'),
       retryCamBtn: $('retry-camera-btn'),
-      demoCamBtn: $('demo-camera-btn'),
 
       // Zoom UI
       zoomArcDial: $('zoom-arc-dial'),
@@ -413,7 +411,6 @@ class QuietCamApp {
       pwaGuideAndroid: $('pwa-guide-android'),
       storageInfo: $('settings-storage-info'),
       clearAllBtn: $('settings-clear-all-btn'),
-      demoToggleBtn: $('settings-demo-toggle-btn'),
     };
   }
 
@@ -486,9 +483,7 @@ class QuietCamApp {
     this._applyMode('photo');
     this._applyPreviewVisuals();
 
-    const params = new URLSearchParams(window.location.search);
-    const forceDemo = params.get('demo') === '1';
-    await this.launchCamera({ demo: forceDemo });
+    await this.launchCamera();
   }
 
   _registerServiceWorker() {
@@ -803,7 +798,7 @@ class QuietCamApp {
       }
       this._stopPreviewLoop();
       this._releaseWakeLock();
-      if (!this.camera.isDemoMode && this.camera.getStream()) {
+      if (this.camera.getStream()) {
         this.camera.stopCamera();
         this._pausedByBackground = true;
       }
@@ -831,7 +826,7 @@ class QuietCamApp {
     this._isResumingCamera = true;
     try {
       this._pausedByBackground = false;
-      await this.launchCamera({ demo: this.camera.isDemoMode });
+      await this.launchCamera();
     } finally {
       this._isResumingCamera = false;
     }
@@ -853,7 +848,7 @@ class QuietCamApp {
     return this._launchChain;
   }
 
-  async _launchCameraNow({ demo = false } = {}) {
+  async _launchCameraNow() {
     this.els.permOverlay.classList.remove('is-open');
     this._pausedByBackground = false;
     this._stopPreviewLoop();
@@ -861,11 +856,9 @@ class QuietCamApp {
       const info = await this.camera.startCamera({
         facingMode: this.camera.facingMode,
         resolutionPreset: this.prefs.resolutionPreset,
-        demo,
       });
 
       this._updateLensSelector(info.rearCameras);
-      this._updateSilentPill(info.isDemoMode);
       this._updateFlashUI();
       this._rebuildZoomPills();
       this._applyPreviewVisuals();
@@ -886,12 +879,6 @@ class QuietCamApp {
         },
         { once: true }
       );
-
-      if (info.isDemoMode) {
-        this.els.demoToggleBtn.textContent = '実機カメラに切替';
-      } else {
-        this.els.demoToggleBtn.textContent = 'デモカメラを起動';
-      }
     } catch (err) {
       this._showPermissionOverlay(err);
     }
@@ -902,22 +889,17 @@ class QuietCamApp {
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
       this.els.permTitle.textContent = 'カメラへのアクセスが必要です';
       this.els.permDesc.textContent =
-        '端末の設定またはブラウザのURLバーからカメラ権限を許可してください。権限がない環境でもデモカメラで全機能を試せます。';
+        '端末の設定またはブラウザのURLバーからカメラ権限を許可してから、「カメラを再試行」を押してください。';
     } else if (err?.code === 'UNSUPPORTED' || !window.isSecureContext) {
       this.els.permTitle.textContent = 'HTTPS接続が必要です';
       this.els.permDesc.textContent =
-        'カメラ機能はHTTPSまたはlocalhost環境でのみ利用できます。下のデモカメラでは無音撮影やギャラリー保存を試せます。';
+        'カメラ機能はHTTPSまたはlocalhost環境でのみ利用できます。';
     } else {
       this.els.permTitle.textContent = 'カメラを検出できませんでした';
       this.els.permDesc.textContent =
-        '利用可能なカメラが見つからないか他のアプリが使用中です。デモカメラで撮影体験をお試しいただけます。';
+        '利用可能なカメラが見つからないか、他のアプリが使用中です。ほかのアプリを閉じてから「カメラを再試行」を押してください。';
     }
     this.els.permOverlay.classList.add('is-open');
-  }
-
-  _updateSilentPill(isDemo) {
-    // 無音はこのアプリの前提なので常には出さず、デモカメラのときだけ知らせる
-    this.els.silentPill.hidden = !isDemo;
   }
 
   _updateSensorInfo() {
@@ -1097,8 +1079,7 @@ class QuietCamApp {
     this.els.settingsBtn.addEventListener('click', () => this.openSettings());
 
     // Permission overlay
-    this.els.retryCamBtn.addEventListener('click', () => this.launchCamera({ demo: false }));
-    this.els.demoCamBtn.addEventListener('click', () => this.launchCamera({ demo: true }));
+    this.els.retryCamBtn.addEventListener('click', () => this.launchCamera());
 
     // Tray quick buttons
     this.els.trayProIspBtn.addEventListener('click', () => this._toggleSmartEnhance());
@@ -1168,7 +1149,7 @@ class QuietCamApp {
       this.prefs.resolutionPreset = e.target.value;
       savePrefs(this.prefs);
       this._updateQualityBadge();
-      await this.launchCamera({ demo: this.camera.isDemoMode });
+      await this.launchCamera();
     });
 
     this.els.settingFmt.addEventListener('change', (e) => {
@@ -1265,7 +1246,7 @@ class QuietCamApp {
 
     this.els.settingLensSelect.addEventListener('change', async (e) => {
       this.camera.preferredDeviceId = e.target.value;
-      await this.launchCamera({ demo: false });
+      await this.launchCamera();
     });
 
     this.els.clearAllBtn.addEventListener('click', async () => {
@@ -1285,12 +1266,6 @@ class QuietCamApp {
       await this.gallery.refresh();
       await this._refreshSettingsStorage();
       this.showToast('アプリ内ライブラリをすべて削除しました');
-    });
-
-    this.els.demoToggleBtn.addEventListener('click', async () => {
-      const nextDemo = !this.camera.isDemoMode;
-      this.closeSettings();
-      await this.launchCamera({ demo: nextDemo });
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -1930,7 +1905,6 @@ class QuietCamApp {
         night,
         sceneStats,
         ispRenderer: this.captureRenderer,
-        isDemoMode: this.camera.isDemoMode,
         isBurst,
         bestShot: this.prefs.bestShot,
       });
@@ -2138,7 +2112,7 @@ class QuietCamApp {
 
     const nextFacing = this.camera.facingMode === 'environment' ? 'user' : 'environment';
     this.camera.facingMode = nextFacing;
-    await this.launchCamera({ demo: this.camera.isDemoMode });
+    await this.launchCamera();
   }
 
   async _cycleFlashMode() {
@@ -2182,7 +2156,7 @@ class QuietCamApp {
     savePrefs(this.prefs);
     this._syncSettingsUI();
     this._updateQualityBadge();
-    this.launchCamera({ demo: this.camera.isDemoMode });
+    this.launchCamera();
   }
 
   _updateQualityBadge() {
@@ -2812,7 +2786,6 @@ class QuietCamApp {
     const tick = () => {
       if (document.hidden || this.gallery.isOpen() || !this.prefs.nightAuto || this.isCapturing) return;
       if (this.mode !== 'photo' && this.mode !== 'square') return;
-      if (this.camera.isDemoMode) return;
       const before = this._nightLevel;
       this._nightLevel = this.nightDetector.sample(this.els.video);
       // 明るいところへ戻ったら、その場のオフは解除する
@@ -2828,8 +2801,7 @@ class QuietCamApp {
       this._nightLevel > 0 &&
       !this._nightOff &&
       this.flashMode === 'off' &&
-      (this.mode === 'photo' || this.mode === 'square') &&
-      !this.camera.isDemoMode
+      (this.mode === 'photo' || this.mode === 'square')
     );
   }
 
