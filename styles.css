@@ -2760,7 +2760,7 @@ body {
   align-items: center;
   gap: 14px;
   width: 100%;
-  min-height: 60px;
+  min-height: 54px;
   padding: 10px 16px;
   border: none;
   border-radius: 14px;
@@ -2791,11 +2791,6 @@ body {
 .text-menu-label strong {
   font-size: 16px;
   font-weight: 600;
-}
-
-.text-menu-label small {
-  font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.62);
 }
 
 .text-menu-cancel {
