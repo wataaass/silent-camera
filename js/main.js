@@ -34,6 +34,7 @@ import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
 import { OcrEngine, tidyOcrText } from './ocr.js';
 import { warpDocument } from './docscan.js';
+import { extractOcrActions } from './ocr-links.js';
 import { ScanEditor } from './scan-editor.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
@@ -382,6 +383,7 @@ class QuietCamApp {
       ocrStatus: $('ocr-status'),
       ocrProgressBar: $('ocr-progress-bar'),
       ocrText: $('ocr-text'),
+      ocrLinks: $('ocr-links'),
       ocrPdfBtn: $('ocr-pdf-btn'),
       ocrCopyBtn: $('ocr-copy-btn'),
       settingsSensorInfo: $('settings-sensor-info'),
@@ -2386,6 +2388,7 @@ class QuietCamApp {
     this._ocrPageInfo = null;
     this.els.ocrText.value = '';
     this.els.ocrText.setAttribute('readonly', '');
+    this._renderOcrLinks('');
     this.els.ocrPdfBtn.disabled = true;
     this.els.ocrCopyBtn.disabled = true;
     this._setOcrStatus(this.ocr.isReady ? '認識を始めます…' : '文字認識データを準備中…', { progress: 0 });
@@ -2414,6 +2417,7 @@ class QuietCamApp {
         if (runId !== this._ocrRunId) return;
         this.els.ocrText.value =
           total > 1 ? texts.map((t, idx) => `── ${idx + 1}ページ ──\n${t}`).join('\n\n') : texts[0];
+        this._renderOcrLinks(texts.join('\n'));
       }
       this._setOcrStatus('PDF を作成中…', { progress: 1 });
       const merged = await this.ocr.buildPdf(pdfPages, { title: 'QuietCam' });
@@ -2435,6 +2439,34 @@ class QuietCamApp {
     } finally {
       if (runId === this._ocrRunId) this._ocrActive = false;
     }
+  }
+
+  /** 認識した文字の中の電話番号・URL・メールアドレスを、タップで使えるボタンにする */
+  _renderOcrLinks(text) {
+    const box = this.els.ocrLinks;
+    if (!box) return;
+    const items = extractOcrActions(text);
+    const labels = { tel: '電話', url: '開く', mail: 'メール' };
+    box.replaceChildren(
+      ...items.map((item) => {
+        const a = document.createElement('a');
+        a.className = `ocr-link is-${item.type}`;
+        a.href = item.href;
+        if (item.type === 'url') {
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+        }
+        const kind = document.createElement('span');
+        kind.className = 'ocr-link-kind';
+        kind.textContent = labels[item.type];
+        const value = document.createElement('span');
+        value.className = 'ocr-link-value';
+        value.textContent = item.label;
+        a.append(kind, value);
+        return a;
+      })
+    );
+    box.hidden = items.length === 0;
   }
 
   _closeOcr() {
