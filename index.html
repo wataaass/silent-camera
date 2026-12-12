@@ -32,7 +32,7 @@
           </svg>
           <span id="flash-badge-label" class="icon-pill-sub">オフ</span>
         </button>
-        <span id="silent-status-pill" class="silent-pill" title="OSシャッターAPIを使わない完全無音キャプチャ">無音 · SILENT</span>
+        <span id="silent-status-pill" class="silent-pill" title="OSシャッターAPIを使わない完全無音キャプチャ">無音<span id="silent-pill-sub" class="silent-pill-sub"> · SILENT</span></span>
       </div>
 
       <button id="chevron-toggle-btn" class="chevron-btn" type="button" aria-label="詳細コントロールを開く" aria-expanded="false">
@@ -42,6 +42,11 @@
       </button>
 
       <div class="top-bar-right">
+        <button id="night-btn" class="icon-circle-btn night-btn" type="button" aria-label="ナイトモード" aria-pressed="false" title="ナイトモード" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
+          </svg>
+        </button>
         <button id="still-shutter-btn" class="icon-circle-btn still-shutter-btn" type="button" aria-label="静止待ちシャッター（手ぶれ防止）" aria-pressed="false" title="静止待ちシャッター">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="8" y="4" width="8" height="16" rx="2" />
@@ -70,6 +75,12 @@
       <div id="viewfinder" class="viewfinder" data-aspect="4:3">
         <video id="camera-video" class="camera-video" autoplay playsinline muted></video>
         <canvas id="camera-preview-canvas" class="camera-preview-canvas" aria-hidden="true"></canvas>
+
+        <!-- ナイトモードで撮っている間の案内 -->
+        <div id="night-capture" class="night-capture" role="status" aria-live="polite" hidden>
+          <span class="night-capture-text">ナイトモード　そのまま動かさないでください</span>
+          <span class="night-capture-track"><span id="night-capture-bar" class="night-capture-bar"></span></span>
+        </div>
 
         <!-- 3x3 Rule of Thirds Grid -->
         <div id="grid-overlay" class="grid-overlay" aria-hidden="true">
@@ -364,8 +375,8 @@
                 <input id="setting-smart-enhance" class="ios-switch" type="checkbox" />
               </div>
               <div class="settings-row">
-                <label for="setting-multi-frame">マルチフレーム低減（暗所向け）</label>
-                <input id="setting-multi-frame" class="ios-switch" type="checkbox" />
+                <label for="setting-night-auto">暗いとき自動でナイトモード</label>
+                <input id="setting-night-auto" class="ios-switch" type="checkbox" checked />
               </div>
               <div class="settings-row">
                 <label for="setting-best-shot">ベストショット選択（ブレの少ない1枚）</label>
@@ -407,10 +418,6 @@
               <div class="settings-row">
                 <label for="setting-video-audio">動画撮影時にマイク録音</label>
                 <input id="setting-video-audio" class="ios-switch" type="checkbox" checked />
-              </div>
-              <div class="settings-row">
-                <label for="setting-auto-download">撮影直後に自動ダウンロード</label>
-                <input id="setting-auto-download" class="ios-switch" type="checkbox" />
               </div>
             </div>
             <p class="settings-hint">

@@ -36,6 +36,7 @@ import { OcrEngine, tidyOcrText } from './ocr.js';
 import { warpDocument } from './docscan.js';
 import { extractOcrActions } from './ocr-links.js';
 import { ScanEditor } from './scan-editor.js';
+import { NightDetector, NIGHT_FRAMES } from './night.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -118,14 +119,13 @@ const DEFAULT_PREFS = {
   mirrorFront: true,
   gridEnabled: false,
   levelEnabled: false,
-  autoDownload: false,
   autoDeleteAfterSave: true, // 保存（共有/DL）後にアプリ内から自動削除。♥お気に入りは保護
   videoAudio: true,
   photoAspect: '4:3', // '4:3' | '16:9' | '1:1'
   timerSec: 0, // 0 | 3 | 10
   filterId: 'original',
   smartEnhance: false,
-  multiFrame: false,
+  nightAuto: true, // 暗いとき自動でナイトモード（数コマ重ねて明るく）
   stillShutter: false, // 静止待ちシャッター（端末が止まった瞬間に撮影）
   bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
   qrScan: true, // 写真モードで QR コードを読み取って表示する
@@ -209,7 +209,6 @@ function loadPrefs() {
         ...parsed,
         prefsVersion: 2,
         smartEnhance: false,
-        multiFrame: false,
         sharpness: DEFAULT_COLOR_TUNING.sharpness,
         temperature: 0,
         vibrance: 0,
@@ -277,6 +276,9 @@ class QuietCamApp {
       horizonLineEl: this.els.horizonLine,
     });
     this.motionGate = new MotionGate();
+    this.nightDetector = new NightDetector();
+    this._nightLevel = 0; // 0=明るい / 1=暗い / 2=とても暗い
+    this._nightOff = false; // 月アイコンでその場だけオフにしたとき
     // 許可済みの端末では起動後に最初の値が届いた時点で「許可待ち」表示を消す
     this.motionGate.onFirstData = () => this._syncStillShutterUI();
     this.gallery = new GalleryController({
@@ -371,7 +373,10 @@ class QuietCamApp {
       settingRes: $('setting-resolution'),
       settingFmt: $('setting-format'),
       settingSmartEnhance: $('setting-smart-enhance'),
-      settingMultiFrame: $('setting-multi-frame'),
+      settingNightAuto: $('setting-night-auto'),
+      nightBtn: $('night-btn'),
+      nightCapture: $('night-capture'),
+      nightCaptureBar: $('night-capture-bar'),
       settingBestShot: $('setting-best-shot'),
       settingStillShutter: $('setting-still-shutter'),
       stillShutterBtn: $('still-shutter-btn'),
@@ -402,7 +407,6 @@ class QuietCamApp {
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
       settingLevel: $('setting-level'),
-      settingAutoDl: $('setting-auto-download'),
       settingAutoDelete: $('setting-auto-delete'),
       settingVideoAudio: $('setting-video-audio'),
       settingLensRow: $('setting-lens-row'),
@@ -468,6 +472,7 @@ class QuietCamApp {
     });
 
     this._setupQrScanner();
+    this._setupNightDetector();
     this._setupOcr();
     this._setupUpdateCheck();
 
@@ -914,7 +919,8 @@ class QuietCamApp {
   }
 
   _updateSilentPill(isDemo) {
-    this.els.silentPill.textContent = isDemo ? '無音 · DEMO' : '無音 · SILENT';
+    const pillSub = document.getElementById('silent-pill-sub');
+    if (pillSub) pillSub.textContent = isDemo ? ' · DEMO' : ' · SILENT';
     this.els.silentPill.classList.toggle('is-demo', isDemo);
   }
 
@@ -1214,9 +1220,17 @@ class QuietCamApp {
       this._setStillShutter(!this.prefs.stillShutter);
     });
 
-    this.els.settingMultiFrame.addEventListener('change', (e) => {
-      this.prefs.multiFrame = e.target.checked;
+    this.els.settingNightAuto.addEventListener('change', (e) => {
+      this.prefs.nightAuto = e.target.checked;
       savePrefs(this.prefs);
+      this._nightOff = false;
+      this._syncNightUI();
+    });
+
+    this.els.nightBtn.addEventListener('click', () => {
+      this._nightOff = !this._nightOff;
+      this._syncNightUI();
+      this.showToast(this._nightOff ? 'ナイトモード：オフ' : 'ナイトモード：オン');
     });
 
     this.els.settingMirror.addEventListener('change', (e) => {
@@ -1243,11 +1257,6 @@ class QuietCamApp {
       e.target.checked = this.prefs.levelEnabled;
       savePrefs(this.prefs);
       this._syncTrayButtons();
-    });
-
-    this.els.settingAutoDl.addEventListener('change', (e) => {
-      this.prefs.autoDownload = e.target.checked;
-      savePrefs(this.prefs);
     });
 
     this.els.settingAutoDelete?.addEventListener('change', (e) => {
@@ -1903,6 +1912,17 @@ class QuietCamApp {
           })
         : null;
 
+      // 暗いときはナイトモード：数コマ重ねる間、動かさないよう案内する
+      const nightLevel = !isBurst && !useScreenFlash && this._nightWillApply() ? this._nightLevel : 0;
+      const night = nightLevel
+        ? {
+            frames: NIGHT_FRAMES[nightLevel],
+            level: nightLevel,
+            onProgress: (done, total) => this._showNightCapture(done / total),
+          }
+        : null;
+      if (night) this._showNightCapture(0);
+
       const captured = await grabSilentPhotoFrame({
         videoEl: this.els.video,
         targetAspect,
@@ -1914,7 +1934,7 @@ class QuietCamApp {
         aspectLabel: aspectCfg.label,
         tuning: this._getTuning(),
         smartEnhance: this.prefs.smartEnhance,
-        multiFrame: this.prefs.multiFrame,
+        night,
         sceneStats,
         ispRenderer: this.captureRenderer,
         isDemoMode: this.camera.isDemoMode,
@@ -1922,6 +1942,7 @@ class QuietCamApp {
         bestShot: this.prefs.bestShot,
       });
 
+      if (night) this._hideNightCapture();
       if (useScreenFlash) {
         this.els.screenFlash.classList.remove('is-active');
       }
@@ -1938,9 +1959,6 @@ class QuietCamApp {
           const record = await encodeSilentPhotoFrame(captured);
           await saveMediaItem(record);
           if (shotForDocument) this._addDocPageWithCorrection(record);
-          if (this.prefs.autoDownload) {
-            downloadMediaItem(record);
-          }
           await this.gallery.notifyItemAdded(record);
         })
         .catch((err) => {
@@ -1953,6 +1971,7 @@ class QuietCamApp {
       this.els.screenFlash.classList.remove('is-active');
       this.showToast(err?.message || '撮影に失敗しました');
     } finally {
+      this._hideNightCapture();
       this.isCapturing = false;
     }
   }
@@ -2023,9 +2042,6 @@ class QuietCamApp {
             );
             return;
           }
-          if (this.prefs.autoDownload) {
-            downloadMediaItem(record);
-          }
           await this.gallery.notifyItemAdded(record);
           this.showToast(`無音ビデオを保存しました (${formatDuration(record.durationMs)})`);
         }
@@ -2095,6 +2111,7 @@ class QuietCamApp {
 
     this.els.shutterBtn.dataset.mode = nextMode;
     this.els.trayMicBtn.hidden = nextMode !== 'video';
+    this._syncNightUI();
     if (nextMode !== 'photo' && nextMode !== 'square') this._hideQrResult?.();
     this._syncDocSessionUI?.();
     if (nextMode === 'document' && this.ocr) {
@@ -2154,6 +2171,7 @@ class QuietCamApp {
     this.els.flashBtn.dataset.flash = this.flashMode;
     this.els.flashBadge.textContent = labels[this.flashMode] || 'オフ';
     this.els.flashBtn.classList.toggle('is-active', this.flashMode !== 'off');
+    this._syncNightUI();
   }
 
   _cycleQualityBadge() {
@@ -2368,7 +2386,6 @@ class QuietCamApp {
         thumbBlob,
       };
       await saveMediaItem(record);
-      if (this.prefs.autoDownload) downloadMediaItem(record);
       await this.gallery.notifyItemAdded(record);
       return record;
     } finally {
@@ -2807,11 +2824,63 @@ class QuietCamApp {
     this.els.settingsModal.setAttribute('aria-hidden', 'true');
   }
 
+  // ---- ナイトモード ----
+  _setupNightDetector() {
+    const tick = () => {
+      if (document.hidden || this.gallery.isOpen() || !this.prefs.nightAuto || this.isCapturing) return;
+      if (this.mode !== 'photo' && this.mode !== 'square') return;
+      if (this.camera.isDemoMode) return;
+      const before = this._nightLevel;
+      this._nightLevel = this.nightDetector.sample(this.els.video);
+      // 明るいところへ戻ったら、その場のオフは解除する
+      if (this._nightLevel === 0) this._nightOff = false;
+      if (before !== this._nightLevel) this._syncNightUI();
+    };
+    window.setInterval(tick, 700);
+  }
+
+  _nightWillApply() {
+    return (
+      Boolean(this.prefs.nightAuto) &&
+      this._nightLevel > 0 &&
+      !this._nightOff &&
+      this.flashMode === 'off' &&
+      (this.mode === 'photo' || this.mode === 'square') &&
+      !this.camera.isDemoMode
+    );
+  }
+
+  _syncNightUI() {
+    const btn = this.els.nightBtn;
+    if (!btn) return;
+    const visible =
+      Boolean(this.prefs.nightAuto) &&
+      this._nightLevel > 0 &&
+      (this.mode === 'photo' || this.mode === 'square');
+    btn.hidden = !visible;
+    btn.closest('.top-bar')?.classList.toggle('has-night', visible);
+    const on = this._nightWillApply();
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', on ? 'ナイトモード：オン（押すとオフ）' : 'ナイトモード：オフ（押すとオン）');
+  }
+
+  _showNightCapture(ratio) {
+    const el = this.els.nightCapture;
+    if (!el) return;
+    el.hidden = false;
+    this.els.nightCaptureBar.style.transform = `scaleX(${Math.max(0.02, Math.min(1, ratio))})`;
+  }
+
+  _hideNightCapture() {
+    if (this.els.nightCapture) this.els.nightCapture.hidden = true;
+  }
+
   _syncSettingsUI() {
     this.els.settingRes.value = this.prefs.resolutionPreset;
     this.els.settingFmt.value = this.prefs.formatPreset;
     this.els.settingSmartEnhance.checked = Boolean(this.prefs.smartEnhance);
-    this.els.settingMultiFrame.checked = Boolean(this.prefs.multiFrame);
+    this.els.settingNightAuto.checked = Boolean(this.prefs.nightAuto);
     if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
     if (this.els.settingQrScan) this.els.settingQrScan.checked = Boolean(this.prefs.qrScan);
     if (this.els.settingOcrAccurate) this.els.settingOcrAccurate.checked = Boolean(this.prefs.ocrAccurate);
@@ -2819,7 +2888,6 @@ class QuietCamApp {
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);
     this.els.settingLevel.checked = Boolean(this.prefs.levelEnabled);
-    this.els.settingAutoDl.checked = Boolean(this.prefs.autoDownload);
     if (this.els.settingAutoDelete) {
       this.els.settingAutoDelete.checked = Boolean(this.prefs.autoDeleteAfterSave);
     }

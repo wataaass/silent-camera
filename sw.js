@@ -17,6 +17,7 @@ const PRECACHE_URLS = [
   './js/storage.js',
   './js/camera.js',
   './js/capture.js',
+  './js/night.js',
   './js/level.js',
   './js/stabilizer.js',
   './js/qr.js',
