@@ -6,6 +6,7 @@
  *   Cache Storage に保存する。2回目からはネットに接続しなくても動く
  * - 写真は外へ送らない（ネットへ出るのは上のファイルの取得だけ）
  */
+import * as ort from './vendor/ort/ort.wasm.bundle.min.mjs';
 import { PaddleOcrService, parseRecognitionDictionary } from './vendor/paddleocr/paddleocr.min.mjs';
 
 const CACHE_PREFIX = 'quietcam-ocr-';
@@ -13,12 +14,6 @@ const CACHE_NAME = `${CACHE_PREFIX}v1`;
 
 // 改ざん確認のため、取得するファイルは版を固定し、SHA-256 と大きさを持っておく
 const ASSETS = {
-  // GPU（WebGPU）で動かすときの実行エンジン。設定でオンにしたときだけダウンロードする
-  wasmGpu: {
-    url: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm',
-    sha256: 'ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec',
-    size: 28747738,
-  },
   wasm: {
     url: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.wasm',
     sha256: '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d',
@@ -46,6 +41,7 @@ const ASSETS = {
     size: 76554979,
   },
 };
+const GPU_WASM_URL_REMOVED = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm';
 const DICT_URL = new URL('./vendor/ppocr/ppocrv6_small_dict.txt', import.meta.url).href;
 
 // 写真の中の小さな文字も拾えるよう、検出のしきい値を少し下げている
@@ -72,6 +68,8 @@ async function openCache() {
     await Promise.all(
       keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => self.caches.delete(k))
     );
+    // 以前の「GPUで認識（テスト）」で保存した GPU 用の実行エンジン（約29MB）は、もう使わないので消す
+    await cache.delete(GPU_WASM_URL_REMOVED);
     return cache;
   } catch {
     return null; // 保存できない環境でも、毎回ダウンロードすれば動く
@@ -184,21 +182,7 @@ function suppressExcluded(tensor, excluded) {
   }
 }
 
-// 実行エンジン（onnxruntime-web）。GPU を使うかどうかで読み込むファイルが違う
-let ort = null;
-
-/** この端末のブラウザで WebGPU が使えるか（ワーカーの中から確かめる） */
-async function webGpuAvailable() {
-  try {
-    if (!self.navigator?.gpu) return false;
-    const adapter = await self.navigator.gpu.requestAdapter();
-    return Boolean(adapter);
-  } catch {
-    return false;
-  }
-}
-
-function wrapOrt(excluded, { gpu = false } = {}) {
+function wrapOrt(excluded) {
   const wrapSession = (session) =>
     new Proxy(session, {
       get(target, key) {
@@ -216,13 +200,7 @@ function wrapOrt(excluded, { gpu = false } = {}) {
   return {
     ...ort,
     InferenceSession: {
-      create: async (model, options = {}) =>
-        wrapSession(
-          await ort.InferenceSession.create(
-            model,
-            gpu ? { ...options, executionProviders: ['webgpu', 'wasm'], logSeverityLevel: 3 } : options
-          )
-        ),
+      create: async (...args) => wrapSession(await ort.InferenceSession.create(...args)),
     },
   };
 }
@@ -230,7 +208,6 @@ function wrapOrt(excluded, { gpu = false } = {}) {
 let enginePromise = null;
 // 画面側から 'configure' で変えられる設定。エンジンを作る前に決める
 // model: 'small' | 'medium'、threads: 1 にすると複数スレッドを使わない（うまく動かなかったときの戻り先）
-// gpu: true なら、使える端末では WebGPU で動かす（テスト中の機能）
 let config = { model: 'small' };
 
 /** 使うスレッドの数。ページが cross-origin isolated のときだけ複数にできる */
@@ -257,18 +234,7 @@ function initEngine() {
     enginePromise = (async () => {
       const cache = await openCache();
       const medium = config.model === 'medium';
-      // GPU は設定でオンにしていて、この端末で使えるときだけ。使えなければ今までの方式で動かす
-      const gpu = Boolean(config.gpu) && (await webGpuAvailable());
-      ort = gpu
-        ? await import('./vendor/ort/ort.webgpu.bundle.min.mjs')
-        : await import('./vendor/ort/ort.wasm.bundle.min.mjs');
-      // GPU のときに出る「一部の計算は CPU で行う」などの注意書きは、動作に影響しないので出さない
-      ort.env.logLevel = 'error';
-      const list = [
-        gpu ? ASSETS.wasmGpu : ASSETS.wasm,
-        medium ? ASSETS.detMedium : ASSETS.det,
-        medium ? ASSETS.recMedium : ASSETS.rec,
-      ];
+      const list = [ASSETS.wasm, medium ? ASSETS.detMedium : ASSETS.det, medium ? ASSETS.recMedium : ASSETS.rec];
       const total = list.reduce((s, a) => s + a.size, 0);
       const loaded = list.map(() => 0);
       let lastSent = 0;
@@ -299,20 +265,13 @@ function initEngine() {
 
       const dictionary = parseRecognitionDictionary(dictText);
       const service = await PaddleOcrService.createInstance({
-        ort: wrapOrt(buildExcludedClasses(dictionary), { gpu }),
+        ort: wrapOrt(buildExcludedClasses(dictionary)),
         modelPreset: medium ? 'PP-OCRv6_medium' : 'PP-OCRv6_small',
         detection: { modelBuffer: det, ...DETECTION_OPTIONS },
         recognition: { modelBuffer: rec, charactersDictionary: dictionary },
       });
       usePerLineWidth(service);
-      post({
-        type: 'progress',
-        status: 'ready',
-        progress: 1,
-        threads: ort.env.wasm.numThreads,
-        backend: gpu ? 'webgpu' : 'wasm',
-        gpuRequested: Boolean(config.gpu),
-      });
+      post({ type: 'progress', status: 'ready', progress: 1, threads: ort.env.wasm.numThreads });
       return service;
     })().catch((err) => {
       enginePromise = null;

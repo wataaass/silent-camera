@@ -265,52 +265,10 @@ function lineOperators(line, k, pageHeight, fontName) {
 
 const isDownloadError = (err) => /ダウンロード|壊れて|辞書/.test(err?.message || '');
 
-// ---------- GPU で動かしている途中にアプリが落ちたかの目印 ----------
-// iPhone では GPU の処理でメモリが足りなくなり、アプリごと終了することがある。
-// GPU で動かしている間だけ目印を残し、次に開いたときに目印が残っていれば「落ちた」とみなす。
-const GPU_INFLIGHT_KEY = 'quietcam_gpu_inflight';
-let gpuInflight = 0;
-
-function markGpuWork(delta) {
-  gpuInflight = Math.max(0, gpuInflight + delta);
-  try {
-    if (gpuInflight > 0) localStorage.setItem(GPU_INFLIGHT_KEY, String(Date.now()));
-    else localStorage.removeItem(GPU_INFLIGHT_KEY);
-  } catch {
-    // 保存できない環境では目印を使わない
-  }
-}
-
-/** 前回 GPU で動かしている途中でアプリが終わったか。調べたら目印は消す */
-export function takeGpuCrashMark() {
-  try {
-    const v = localStorage.getItem(GPU_INFLIGHT_KEY);
-    if (v) localStorage.removeItem(GPU_INFLIGHT_KEY);
-    return Boolean(v);
-  } catch {
-    return false;
-  }
-}
-
-/** GPU を使う設定のときだけ、処理の間に目印を残す */
-async function withGpuMark(engine, fn) {
-  const gpu = Boolean(engine._options.gpu);
-  if (gpu) markGpuWork(1);
-  try {
-    return await fn();
-  } finally {
-    if (gpu) markGpuWork(-1);
-  }
-}
-
 export class OcrEngine {
-  /**
-   * @param {{ model?: 'small' | 'medium', gpu?: boolean }} [options]
-   *   medium は高精度（大きいモデル）。gpu は使える端末で WebGPU を使う（テスト中）
-   */
+  /** @param {{ model?: 'small' | 'medium' }} [options] medium は高精度（大きいモデル） */
   constructor(options = {}) {
-    this._options = { model: 'small', gpu: false, ...options };
-    this._backend = null; // 実際に動いている方式: 'wasm' | 'webgpu'
+    this._options = { model: 'small', ...options };
     this._worker = null;
     this._pending = new Map();
     this._nextId = 1;
@@ -346,7 +304,6 @@ export class OcrEngine {
     worker.onmessage = (e) => {
       const msg = e.data || {};
       if (msg.type === 'progress') {
-        if (msg.status === 'ready' && msg.backend) this._backend = msg.backend;
         this._emit(msg);
         return;
       }
@@ -382,39 +339,11 @@ export class OcrEngine {
       });
   }
 
-  /** 実際に動いている方式（準備ができるまでは null） */
-  get backend() {
-    return this._backend;
-  }
-
-  /** GPU で動かすかを切り替える。認識の途中なら、それが終わってから切り替える */
-  setGpu(on) {
-    const next = Boolean(on);
-    if (next === Boolean(this._options.gpu)) return;
-    this._options = { ...this._options, gpu: next };
-    this._queue = this._queue
-      .catch(() => {})
-      .then(() => {
-        if (this._worker) this._resetWorker(new Error('文字認識の設定を変えたため中止しました'));
-      });
-  }
-
-  /** 認識の途中のものが無いか */
-  get isIdle() {
-    return this._pending.size === 0;
-  }
-
-  /** ワーカーを止める（速さを比べるときの一時的なエンジンや、メモリを空けたいとき用） */
-  dispose() {
-    this._resetWorker(new Error('文字認識を終了しました'));
-  }
-
   _resetWorker(err) {
     this._worker?.terminate();
     this._worker = null;
     this._initPromise = null;
     this._ready = false;
-    this._backend = null;
     const pending = [...this._pending.values()];
     this._pending.clear();
     pending.forEach((job) => job.reject(err));
@@ -432,15 +361,7 @@ export class OcrEngine {
   /** モデルを読み込む（2回目以降はすぐ返る） */
   warmUp() {
     if (!this._initPromise) {
-      this._initPromise = withGpuMark(this, () => this._call({ type: 'init' }))
-        .catch((err) => {
-          // GPU で始められなかったら、今までの方式でもう一度だけ試す（設定はそのまま）
-          if (!this._options.gpu || isDownloadError(err)) throw err;
-          this._options = { ...this._options, gpu: false };
-          this._worker?.terminate();
-          this._worker = null;
-          return this._call({ type: 'init' });
-        })
+      this._initPromise = this._call({ type: 'init' })
         .catch((err) => {
           // 複数スレッドで始められない端末では、1スレッドでもう一度だけ試す
           if (this._options.threads === 1 || !self.crossOriginIsolated || isDownloadError(err)) throw err;
@@ -475,9 +396,7 @@ export class OcrEngine {
       await this.warmUp();
       const { width, height, pixels, jpeg } = await prepareOcrImage(photoBlob);
       const buffer = pixels.buffer;
-      const result = await withGpuMark(this, () =>
-        this._call({ type: 'recognize', width, height, buffer }, [buffer])
-      );
+      const result = await this._call({ type: 'recognize', width, height, buffer }, [buffer]);
       const lines = (result.lines || []).map((line) => ({ ...line, text: fixJapaneseOcr(line.text) }));
       return {
         text: fixJapaneseOcr(result.text || ''),

@@ -32,76 +32,10 @@ import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
-import { OcrEngine, tidyOcrText, takeGpuCrashMark } from './ocr.js';
+import { OcrEngine, tidyOcrText } from './ocr.js';
 import { warpDocument } from './docscan.js';
 import { extractOcrActions } from './ocr-links.js';
 import { ScanEditor } from './scan-editor.js';
-
-const BENCH_KEY = 'quietcam_ocr_bench_v1';
-
-function formatSec(ms) {
-  return `${(ms / 1000).toFixed(1)}秒`;
-}
-
-function loadBenchmark() {
-  try {
-    return JSON.parse(localStorage.getItem(BENCH_KEY) || 'null');
-  } catch {
-    return null;
-  }
-}
-
-function saveBenchmark(value) {
-  try {
-    localStorage.setItem(BENCH_KEY, JSON.stringify(value));
-  } catch {
-    // 保存できなくても計測は続ける
-  }
-}
-
-/** 速さ比べの途中でアプリが終わっていたら、どこで止まったかを結果として残す */
-function noteBenchmarkCrash() {
-  const b = loadBenchmark();
-  if (b?.state !== 'running') return;
-  const text =
-    b.step === 'gpu'
-      ? `いまの方式：${formatSec(b.baseMs || 0)}。GPUで計測している途中でアプリが終了しました。この端末ではGPUを使わないほうが安全です。`
-      : 'いまの方式で計測している途中でアプリが終了しました。もう一度お試しください。';
-  saveBenchmark({ state: 'done', text, at: Date.now() });
-}
-
-/** 速さを比べるための画像（文字の行が並んだ書類のような絵）を作る */
-async function makeBenchmarkImage() {
-  const c = document.createElement('canvas');
-  c.width = 1200;
-  c.height = 1600;
-  const x = c.getContext('2d');
-  x.fillStyle = '#ffffff';
-  x.fillRect(0, 0, c.width, c.height);
-  x.fillStyle = '#111111';
-  x.font = 'bold 56px sans-serif';
-  x.fillText('お知らせ 2026年12月', 80, 140);
-  x.font = '40px sans-serif';
-  const lines = [
-    '株式会社サンプル 東京都千代田区1-2-3',
-    'TEL 03-1234-5678 受付 9:00〜18:00',
-    '品名 数量 単価 金額',
-    'コピー用紙 A4 5 480 2,400',
-    'ボールペン 黒 12 110 1,320',
-    'クリアファイル 20 55 1,100',
-    '小計 4,820円 消費税 482円',
-    '合計 5,302円',
-    'お支払い期限 令和8年12月25日',
-    '振込先 サンプル銀行 本店 普通 1234567',
-    'ご不明な点はお問い合わせください',
-    'https://example.com/support',
-  ];
-  lines.forEach((line, i) => x.fillText(line, 80, 260 + i * 100));
-  const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
-  c.width = 0;
-  c.height = 0;
-  return blob;
-}
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -196,7 +130,6 @@ const DEFAULT_PREFS = {
   bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
   qrScan: true, // 写真モードで QR コードを読み取って表示する
   ocrAccurate: false, // 文字認識の高精度モード（大きいモデル PP-OCRv6 medium を使う）
-  ocrGpu: false, // 文字認識を WebGPU で動かす（テスト中。使えない端末では今までの方式）
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -254,7 +187,18 @@ function savePrefs(prefs) {
   }
 }
 
+// 試験的に入れていた「GPUで認識」と速さ比べの記録を消す（iPhone で落ちたため機能ごと外した）
+function removeGpuTestLeftovers() {
+  try {
+    localStorage.removeItem('quietcam_ocr_bench_v1');
+    localStorage.removeItem('quietcam_gpu_inflight');
+  } catch {
+    // ignore
+  }
+}
+
 function loadPrefs() {
+  removeGpuTestLeftovers();
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
@@ -344,18 +288,7 @@ class QuietCamApp {
       onCorrectItem: (item) => this._correctLibraryItem(item),
       onRegionOcrItem: (item) => this._readRegionOfItem(item),
     });
-    // 前回 GPU で文字認識している途中でアプリが終わっていたら、GPU を使う設定を止める
-    // 速さ比べの途中で終わっていたら、どこで止まったかを結果として残す
-    noteBenchmarkCrash();
-    this._gpuCrashed = takeGpuCrashMark();
-    if (this._gpuCrashed) {
-      if (this.prefs.ocrGpu) {
-        this.prefs.ocrGpu = false;
-        savePrefs(this.prefs);
-        this._gpuTurnedOff = true;
-      }
-    }
-    this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small', gpu: this.prefs.ocrGpu });
+    this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small' });
     this.scanEditor = new ScanEditor();
     this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
@@ -444,9 +377,6 @@ class QuietCamApp {
       stillShutterBtn: $('still-shutter-btn'),
       settingQrScan: $('setting-qr-scan'),
       settingOcrAccurate: $('setting-ocr-accurate'),
-      settingOcrGpu: $('setting-ocr-gpu'),
-      ocrBenchBtn: $('ocr-bench-btn'),
-      ocrBenchResult: $('ocr-bench-result'),
       qrResult: $('qr-result'),
       qrResultBtn: $('qr-result-btn'),
       qrResultText: $('qr-result-text'),
@@ -540,11 +470,6 @@ class QuietCamApp {
     this._setupQrScanner();
     this._setupOcr();
     this._setupUpdateCheck();
-    if (this._gpuTurnedOff) {
-      setTimeout(() => {
-        this.showToast('前回、GPUで文字認識している途中でアプリが終了したため、「GPUで認識」をオフにしました');
-      }, 1200);
-    }
 
     // Restore grid / level / still-shutter states
     if (this.prefs.stillShutter) {
@@ -1273,14 +1198,6 @@ class QuietCamApp {
       savePrefs(this.prefs);
       this.ocr?.setModel(this.prefs.ocrAccurate ? 'medium' : 'small');
     });
-
-    this.els.settingOcrGpu?.addEventListener('change', (e) => {
-      this.prefs.ocrGpu = e.target.checked;
-      savePrefs(this.prefs);
-      this.ocr?.setGpu(this.prefs.ocrGpu);
-    });
-
-    this.els.ocrBenchBtn?.addEventListener('click', () => this._runOcrBenchmark());
 
     this.els.settingStillShutter?.addEventListener('change', (e) => {
       this._setStillShutter(e.target.checked);
@@ -2599,90 +2516,6 @@ class QuietCamApp {
     box.hidden = items.length === 0;
   }
 
-  /**
-   * いまの方式（wasm）と GPU（WebGPU）で同じ画像を読み、かかった時間を比べる。
-   * 1回目は準備（シェーダーの用意など）を含むので、2回目の時間を比べる。
-   * 途中でアプリが落ちても結果が分かるよう、1段ごとに端末へ保存する
-   */
-  async _runOcrBenchmark() {
-    const btn = this.els.ocrBenchBtn;
-    const out = this.els.ocrBenchResult;
-    if (!btn || !out || btn.disabled) return;
-    if (this._ocrActive) {
-      this.showToast('文字認識が終わってから比べてください');
-      return;
-    }
-    btn.disabled = true;
-    out.hidden = false;
-    const show = (text) => {
-      out.textContent = text;
-    };
-    const model = this.prefs.ocrAccurate ? 'medium' : 'small';
-    // メモリを空けるため、ふだん使う文字認識のエンジンをいったん止める（次に使うときにまた準備する）
-    if (this.ocr.isIdle) this.ocr.dispose();
-    const image = await makeBenchmarkImage();
-    const measure = async (gpu, label) => {
-      const engine = new OcrEngine({ model, gpu });
-      const off = engine.onProgress((m) => {
-        if (m.status === 'loading' && m.total) show(`${label}：データを準備中… ${Math.round((m.progress || 0) * 100)}%`);
-      });
-      try {
-        show(`${label}：準備中…`);
-        await engine.warmUp();
-        show(`${label}：計測中…`);
-        await engine.recognizePage(image);
-        const t0 = performance.now();
-        const r = await engine.recognizePage(image);
-        return { ms: performance.now() - t0, text: r.text, backend: engine.backend };
-      } finally {
-        off();
-        engine.dispose();
-      }
-    };
-    const finish = (text) => {
-      saveBenchmark({ state: 'done', text, at: Date.now() });
-      show(text);
-    };
-    try {
-      saveBenchmark({ state: 'running', step: 'wasm', at: Date.now() });
-      const base = await measure(false, 'いまの方式');
-      saveBenchmark({ state: 'running', step: 'gpu', baseMs: base.ms, at: Date.now() });
-      // 少し待って、前のエンジンのメモリが解放されてから GPU を始める
-      await new Promise((r) => setTimeout(r, 500));
-      const gpu = await measure(true, 'GPU');
-      if (gpu.backend !== 'webgpu') {
-        finish(`いまの方式：${formatSec(base.ms)}。この端末ではGPUを使えなかったため、比べられませんでした。`);
-        return;
-      }
-      const ratio = base.ms / gpu.ms;
-      const verdict =
-        ratio >= 1.15
-          ? `GPUのほうが約${ratio.toFixed(1)}倍速いです`
-          : ratio <= 0.87
-            ? `GPUのほうが約${(1 / ratio).toFixed(1)}倍遅いです`
-            : 'ほぼ同じ速さです';
-      const same = base.text.replace(/\s/g, '') === gpu.text.replace(/\s/g, '');
-      finish(
-        `いまの方式：${formatSec(base.ms)} ／ GPU：${formatSec(gpu.ms)}。${verdict}。` +
-          (same ? '読み取った文字は同じでした。' : '読み取った文字に違いがありました。')
-      );
-    } catch (err) {
-      finish(`比べられませんでした：${err?.message || '不明なエラー'}`);
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  /** 前回の速さ比べの結果を設定画面に出す */
-  _syncBenchmarkUI() {
-    const out = this.els.ocrBenchResult;
-    if (!out || this.els.ocrBenchBtn?.disabled) return;
-    const b = loadBenchmark();
-    if (!b?.text) return;
-    out.hidden = false;
-    out.textContent = `前回の結果：${b.text}`;
-  }
-
   _closeOcr() {
     // 実行中なら以降のページは処理しない（今のページの認識は裏で終わる）
     this._ocrRunId += 1;
@@ -2982,8 +2815,6 @@ class QuietCamApp {
     if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
     if (this.els.settingQrScan) this.els.settingQrScan.checked = Boolean(this.prefs.qrScan);
     if (this.els.settingOcrAccurate) this.els.settingOcrAccurate.checked = Boolean(this.prefs.ocrAccurate);
-    if (this.els.settingOcrGpu) this.els.settingOcrGpu.checked = Boolean(this.prefs.ocrGpu);
-    this._syncBenchmarkUI();
     this._syncStillShutterUI();
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);

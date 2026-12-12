@@ -425,18 +425,9 @@
                 <label for="setting-ocr-accurate">高精度モード</label>
                 <input id="setting-ocr-accurate" class="ios-switch" type="checkbox" />
               </div>
-              <div class="settings-row">
-                <label for="setting-ocr-gpu">GPUで認識（テスト）</label>
-                <input id="setting-ocr-gpu" class="ios-switch" type="checkbox" />
-              </div>
-              <button id="ocr-bench-btn" class="settings-action-btn" type="button">いまの方式とGPUの速さを比べる</button>
-              <p id="ocr-bench-result" class="settings-update-status" role="status" aria-live="polite" hidden></p>
             </div>
             <p class="settings-hint">
-              ※ 高精度モードは、大きい認識データ（約150MB）を使い、読み間違いを少し減らします。そのぶん認識に時間がかかります（目安は通常の3〜4倍）。オンにして初めて文字認識を使うときに、データをダウンロードします。
-            </p>
-            <p class="settings-hint">
-              ※ GPUで認識は、端末のGPUを使って文字認識を速くできるか試すための設定です。速くなるかどうかは端末しだいなので、「速さを比べる」で確かめてからお使いください。初めて使うときに追加のデータ（約29MB）をダウンロードします。GPUが使えない端末では、いまの方式で認識します。
+              ※ 大きい認識データ（約150MB）を使い、読み間違いを少し減らします。そのぶん認識に時間がかかります（目安は通常の3〜4倍）。オンにして初めて文字認識を使うときに、データをダウンロードします。
             </p>
           </section>
 
