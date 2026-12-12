@@ -2671,3 +2671,9 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ボタンの display 指定で hidden が効かなくならないように */
+.ocr-actions > [hidden],
+.lightbox-header-actions > [hidden] {
+  display: none;
+}

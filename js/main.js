@@ -275,6 +275,7 @@ class QuietCamApp {
       onExportItems: (items) => this._handleExportItems(items),
       onOcrItems: (items) => this._openOcrForItems(items),
       onCorrectItem: (item) => this._correctLibraryItem(item),
+      onRegionOcrItem: (item) => this._readRegionOfItem(item),
     });
     this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small' });
     this.scanEditor = new ScanEditor();
@@ -2293,6 +2294,33 @@ class QuietCamApp {
     }
   }
 
+  /** 写真の一部を四隅で囲んで、そこだけまっすぐに直して読む（文字だけ） */
+  async _readRegionOfItem(item) {
+    if (this.scanEditor.isOpen) return;
+    try {
+      const blob = item.blob || (await getMediaBlob(item.id));
+      if (!blob) throw new Error('写真を読み込めませんでした');
+      const picked = await this.scanEditor.open(blob, { purpose: 'region' });
+      if (!picked) return;
+      let canvas;
+      try {
+        canvas = warpDocument(picked.source, picked.corners, { maxEdge: 3000 });
+      } finally {
+        picked.source.close?.();
+      }
+      const regionBlob = await new Promise((resolve, reject) =>
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('範囲を切り出せませんでした'))), 'image/jpeg', 0.92)
+      );
+      canvas.width = 0;
+      canvas.height = 0;
+      const job = this.ocr.recognizePage(regionBlob);
+      job.catch(() => {});
+      this._runOcr([{ id: item.id, job }], { textOnly: true });
+    } catch (err) {
+      this.showToast(err?.message || '範囲の文字認識に失敗しました');
+    }
+  }
+
   async _saveCorrectedCopy(original, { corners, source }) {
     let canvas;
     try {
@@ -2381,7 +2409,7 @@ class QuietCamApp {
     }
   }
 
-  async _runOcr(pages) {
+  async _runOcr(pages, { textOnly = false } = {}) {
     const runId = ++this._ocrRunId;
     this._ocrActive = true;
     this._ocrPdfBlob = null;
@@ -2391,6 +2419,8 @@ class QuietCamApp {
     this._renderOcrLinks('');
     this.els.ocrPdfBtn.disabled = true;
     this.els.ocrCopyBtn.disabled = true;
+    // 範囲を選んで読んだときは文字だけ（PDF は作らない）
+    this.els.ocrPdfBtn.hidden = textOnly;
     this._setOcrStatus(this.ocr.isReady ? '認識を始めます…' : '文字認識データを準備中…', { progress: 0 });
     this.els.ocrModal.classList.add('is-open');
     this.els.ocrModal.setAttribute('aria-hidden', 'false');
@@ -2418,6 +2448,12 @@ class QuietCamApp {
         this.els.ocrText.value =
           total > 1 ? texts.map((t, idx) => `── ${idx + 1}ページ ──\n${t}`).join('\n\n') : texts[0];
         this._renderOcrLinks(texts.join('\n'));
+      }
+      if (textOnly) {
+        const chars = texts.join('').replace(/\s/g, '').length;
+        this._setOcrStatus(chars > 0 ? `完了：${chars}文字を認識しました` : '完了：文字は見つかりませんでした', { progress: 1 });
+        this.els.ocrCopyBtn.disabled = chars === 0;
+        return;
       }
       this._setOcrStatus('PDF を作成中…', { progress: 1 });
       const merged = await this.ocr.buildPdf(pdfPages, { title: 'QuietCam' });

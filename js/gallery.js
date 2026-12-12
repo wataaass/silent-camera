@@ -16,10 +16,11 @@ import {
 import { getFilterById } from './filters.js';
 
 export class GalleryController {
-  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems, onOcrItems, onCorrectItem }) {
+  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems, onOcrItems, onCorrectItem, onRegionOcrItem }) {
     this.onLibraryChange = onLibraryChange;
     this.onOcrItems = onOcrItems;
     this.onCorrectItem = onCorrectItem;
+    this.onRegionOcrItem = onRegionOcrItem;
     this.onExportItems = onExportItems;
     this.onQuickUpdate = onQuickUpdate;
     this.onToast = onToast;
@@ -47,6 +48,7 @@ export class GalleryController {
     this.lightboxFavBtn = document.getElementById('lightbox-fav-btn');
     this.lightboxOcrBtn = document.getElementById('lightbox-ocr-btn');
     this.lightboxScanBtn = document.getElementById('lightbox-scan-btn');
+    this.lightboxRegionBtn = document.getElementById('lightbox-region-btn');
     this.lightboxStageEl = document.getElementById('lightbox-stage');
     this.lightboxImgEl = document.getElementById('lightbox-img');
     this.lightboxVideoEl = document.getElementById('lightbox-video');
@@ -111,6 +113,10 @@ export class GalleryController {
     this.lightboxOcrBtn?.addEventListener('click', () => {
       const item = this.items[this.activeIndex];
       if (item && item.type !== 'video') this.onOcrItems?.([item]);
+    });
+    this.lightboxRegionBtn?.addEventListener('click', () => {
+      const item = this.items[this.activeIndex];
+      if (item && item.type !== 'video') this.onRegionOcrItem?.(item);
     });
     this.lightboxScanBtn?.addEventListener('click', () => {
       const item = this.items[this.activeIndex];
@@ -645,6 +651,7 @@ export class GalleryController {
     this._syncFavButton();
     if (this.lightboxOcrBtn) this.lightboxOcrBtn.hidden = item.type === 'video';
     if (this.lightboxScanBtn) this.lightboxScanBtn.hidden = item.type === 'video';
+    if (this.lightboxRegionBtn) this.lightboxRegionBtn.hidden = item.type === 'video';
 
     const filter = getFilterById(item.filterId);
     const mp = item.width && item.height ? ((item.width * item.height) / 1_000_000).toFixed(1) : '—';
