@@ -266,9 +266,13 @@ function lineOperators(line, k, pageHeight, fontName) {
 const isDownloadError = (err) => /ダウンロード|壊れて|辞書/.test(err?.message || '');
 
 export class OcrEngine {
-  /** @param {{ model?: 'small' | 'medium' }} [options] medium は高精度（大きいモデル） */
+  /**
+   * @param {{ model?: 'small' | 'medium', gpu?: boolean }} [options]
+   *   medium は高精度（大きいモデル）。gpu は使える端末で WebGPU を使う（テスト中）
+   */
   constructor(options = {}) {
-    this._options = { model: 'small', ...options };
+    this._options = { model: 'small', gpu: false, ...options };
+    this._backend = null; // 実際に動いている方式: 'wasm' | 'webgpu'
     this._worker = null;
     this._pending = new Map();
     this._nextId = 1;
@@ -304,6 +308,7 @@ export class OcrEngine {
     worker.onmessage = (e) => {
       const msg = e.data || {};
       if (msg.type === 'progress') {
+        if (msg.status === 'ready' && msg.backend) this._backend = msg.backend;
         this._emit(msg);
         return;
       }
@@ -339,11 +344,34 @@ export class OcrEngine {
       });
   }
 
+  /** 実際に動いている方式（準備ができるまでは null） */
+  get backend() {
+    return this._backend;
+  }
+
+  /** GPU で動かすかを切り替える。認識の途中なら、それが終わってから切り替える */
+  setGpu(on) {
+    const next = Boolean(on);
+    if (next === Boolean(this._options.gpu)) return;
+    this._options = { ...this._options, gpu: next };
+    this._queue = this._queue
+      .catch(() => {})
+      .then(() => {
+        if (this._worker) this._resetWorker(new Error('文字認識の設定を変えたため中止しました'));
+      });
+  }
+
+  /** ワーカーを止める（速さを比べるときの一時的なエンジン用） */
+  dispose() {
+    this._resetWorker(new Error('文字認識を終了しました'));
+  }
+
   _resetWorker(err) {
     this._worker?.terminate();
     this._worker = null;
     this._initPromise = null;
     this._ready = false;
+    this._backend = null;
     const pending = [...this._pending.values()];
     this._pending.clear();
     pending.forEach((job) => job.reject(err));
@@ -362,6 +390,14 @@ export class OcrEngine {
   warmUp() {
     if (!this._initPromise) {
       this._initPromise = this._call({ type: 'init' })
+        .catch((err) => {
+          // GPU で始められなかったら、今までの方式でもう一度だけ試す（設定はそのまま）
+          if (!this._options.gpu || isDownloadError(err)) throw err;
+          this._options = { ...this._options, gpu: false };
+          this._worker?.terminate();
+          this._worker = null;
+          return this._call({ type: 'init' });
+        })
         .catch((err) => {
           // 複数スレッドで始められない端末では、1スレッドでもう一度だけ試す
           if (this._options.threads === 1 || !self.crossOriginIsolated || isDownloadError(err)) throw err;
