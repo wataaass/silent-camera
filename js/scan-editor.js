@@ -22,6 +22,7 @@ export class ScanEditor {
     this.skipBtn = document.getElementById('scan-skip-btn');
     this.autoBtn = document.getElementById('scan-auto-btn');
     this.fullBtn = document.getElementById('scan-full-btn');
+    this.heading = document.getElementById('scan-heading');
     this.handles = [...this.root.querySelectorAll('.scan-handle')];
     this.corners = null;
     this.source = null;
@@ -57,24 +58,45 @@ export class ScanEditor {
   /**
    * 写真を開いて、四隅を決めてもらう。続けて呼ばれたときは、前のものが終わってから開く
    * @param {Blob} blob
+   * @param {{ purpose?: 'document' | 'region' }} [options]
+   *   document: 書類の台形補正（既定）／ region: 文字を読む範囲を選ぶ
    * @returns {Promise<{corners: {x:number,y:number}[], source: ImageBitmap} | null>}
    */
-  open(blob) {
-    const run = this._queue.then(() => this._openNow(blob));
+  open(blob, options = {}) {
+    const run = this._queue.then(() => this._openNow(blob, options));
     this._queue = run.catch(() => {});
     return run;
   }
 
-  async _openNow(blob) {
+  async _openNow(blob, { purpose = 'document' } = {}) {
     const source = await createImageBitmap(blob);
     this.source = source;
     this._detected = detectDocumentQuad(source);
-    this.hint.textContent = this._detected.found
-      ? '四隅の丸を動かして、書類の角に合わせられます'
-      : '書類の角が見つかりませんでした。四隅の丸を書類の角に合わせてください';
+    const region = purpose === 'region';
+    this.heading.textContent = region ? '読む範囲' : '台形補正';
+    this.applyBtn.textContent = region ? '読む' : '補正する';
+    this.skipBtn.textContent = region ? 'キャンセル' : '補正しない';
+    if (region) {
+      this.hint.textContent = '四隅の丸を動かして、読みたいところを囲んでください。斜めでもまっすぐに直して読みます';
+    } else {
+      this.hint.textContent = this._detected.found
+        ? '四隅の丸を動かして、書類の角に合わせられます'
+        : '書類の角が見つかりませんでした。四隅の丸を書類の角に合わせてください';
+    }
     this.root.classList.add('is-open');
     this.root.setAttribute('aria-hidden', 'false');
-    this._setCorners(this._detected.corners);
+    // 範囲を選ぶときは、書類が見つかればその四隅、なければ真ん中あたりから始める
+    if (region && !this._detected.found) {
+      const { width: w, height: h } = source;
+      this._setCorners([
+        { x: w * 0.2, y: h * 0.35 },
+        { x: w * 0.8, y: h * 0.35 },
+        { x: w * 0.8, y: h * 0.65 },
+        { x: w * 0.2, y: h * 0.65 },
+      ]);
+    } else {
+      this._setCorners(this._detected.corners);
+    }
     this.applyBtn.focus({ preventScroll: true });
     const corners = await new Promise((resolve) => {
       this._resolve = resolve;
