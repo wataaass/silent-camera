@@ -307,7 +307,6 @@ class QuietCamApp {
       flashBtn: $('flash-btn'),
       flashBadge: $('flash-badge-label'),
       silentPill: $('silent-status-pill'),
-      chevronBtn: $('chevron-toggle-btn'),
       qualityBadgeBtn: $('quality-badge-btn'),
       settingsBtn: $('settings-btn'),
       recTimerPill: $('rec-timer-pill'),
@@ -341,8 +340,6 @@ class QuietCamApp {
       // Chevron tray
       chevronTray: $('chevron-tray'),
       trayProIspBtn: $('tray-pro-isp-btn'),
-      trayFlashBtn: $('tray-flash-btn'),
-      trayAspectBtn: $('tray-aspect-btn'),
       trayTimerBtn: $('tray-timer-btn'),
       trayGridBtn: $('tray-grid-btn'),
       trayLevelBtn: $('tray-level-btn'),
@@ -919,9 +916,8 @@ class QuietCamApp {
   }
 
   _updateSilentPill(isDemo) {
-    const pillSub = document.getElementById('silent-pill-sub');
-    if (pillSub) pillSub.textContent = isDemo ? ' · DEMO' : ' · SILENT';
-    this.els.silentPill.classList.toggle('is-demo', isDemo);
+    // 無音はこのアプリの前提なので常には出さず、デモカメラのときだけ知らせる
+    this.els.silentPill.hidden = !isDemo;
   }
 
   _updateSensorInfo() {
@@ -1097,7 +1093,6 @@ class QuietCamApp {
   _bindEvents() {
     // Top bar controls
     this.els.flashBtn.addEventListener('click', () => this._cycleFlashMode());
-    this.els.chevronBtn.addEventListener('click', () => this.toggleTray());
     this.els.qualityBadgeBtn.addEventListener('click', () => this._cycleQualityBadge());
     this.els.settingsBtn.addEventListener('click', () => this.openSettings());
 
@@ -1107,8 +1102,6 @@ class QuietCamApp {
 
     // Tray quick buttons
     this.els.trayProIspBtn.addEventListener('click', () => this._toggleSmartEnhance());
-    this.els.trayFlashBtn.addEventListener('click', () => this._cycleFlashMode());
-    this.els.trayAspectBtn.addEventListener('click', () => this._cycleAspectRatio());
     this.els.trayTimerBtn.addEventListener('click', () => this._cycleTimer());
     this.els.trayGridBtn.addEventListener('click', () => this._toggleGrid());
     this.els.trayLevelBtn.addEventListener('click', () => this._toggleLevel());
@@ -2673,8 +2666,6 @@ class QuietCamApp {
     this.trayOpen = typeof force === 'boolean' ? force : !this.trayOpen;
     this.els.app.classList.toggle('is-tray-open', this.trayOpen);
     this.els.chevronTray.classList.toggle('is-open', this.trayOpen);
-    this.els.chevronBtn.classList.toggle('is-open', this.trayOpen);
-    this.els.chevronBtn.setAttribute('aria-expanded', this.trayOpen ? 'true' : 'false');
     if (this.trayOpen) {
       this._updateFilterPreviews();
       this._syncToneDeckUI();
@@ -2691,16 +2682,7 @@ class QuietCamApp {
   _syncTrayButtons() {
     this.els.trayProIspBtn.classList.toggle('is-active', Boolean(this.prefs.smartEnhance));
 
-    const flashText =
-      this.flashMode === 'torch' ? 'ライト' : this.flashMode === 'screen' ? '画面フラッシュ' : 'フラッシュオフ';
-    this.els.trayFlashBtn.querySelector('.tray-chip-value').textContent = flashText;
-    this.els.trayFlashBtn.classList.toggle('is-active', this.flashMode !== 'off');
-
-    const asp = this._getCurrentAspectConfig().label;
-    this.els.trayAspectBtn.querySelector('.tray-chip-value').textContent = asp;
-    this.els.trayAspectBtn.classList.toggle('is-active', asp !== '4:3');
-
-    const timerText = this.prefs.timerSec ? `${this.prefs.timerSec}秒` : 'オフ';
+    const timerText = this.prefs.timerSec ? `${this.prefs.timerSec}秒` : 'タイマー';
     this.els.trayTimerBtn.querySelector('.tray-chip-value').textContent = timerText;
     this.els.trayTimerBtn.classList.toggle('is-active', this.prefs.timerSec > 0);
 
@@ -2713,6 +2695,7 @@ class QuietCamApp {
       : '無音録画';
 
     // Sync 2-row iOS 26 deck controls
+    const asp = this._getCurrentAspectConfig().label;
     if (this.els.deckAspectLabel) {
       this.els.deckAspectLabel.textContent = asp;
     }
@@ -2858,7 +2841,6 @@ class QuietCamApp {
       this._nightLevel > 0 &&
       (this.mode === 'photo' || this.mode === 'square');
     btn.hidden = !visible;
-    btn.closest('.top-bar')?.classList.toggle('has-night', visible);
     const on = this._nightWillApply();
     btn.classList.toggle('is-active', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
