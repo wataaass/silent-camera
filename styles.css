@@ -150,6 +150,18 @@ body {
   justify-content: flex-end;
 }
 
+/* 幅の狭い画面で、月のボタンが出ても上のバーに収まるよう間隔を詰める */
+@media (max-width: 400px) {
+  .top-bar-left,
+  .top-bar-right {
+    gap: 6px;
+  }
+
+  .top-bar.has-night .silent-pill-sub {
+    display: none;
+  }
+}
+
 .icon-circle-btn,
 .icon-pill-btn {
   appearance: none;
@@ -164,6 +176,7 @@ body {
 }
 
 .icon-circle-btn {
+  flex-shrink: 0;
   width: 34px;
   height: 34px;
   border-radius: 999px;
@@ -176,6 +189,8 @@ body {
 }
 
 .icon-pill-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
   height: 34px;
   padding: 0 10px;
   border-radius: 999px;
@@ -284,6 +299,61 @@ body {
   color: var(--accent-yellow);
   background: rgba(255, 214, 10, 0.18);
   border-color: rgba(255, 214, 10, 0.55);
+}
+
+/* ナイトモード（暗いときだけ出る月のボタン） */
+.night-btn[hidden] {
+  display: none;
+}
+
+.night-btn.is-active {
+  color: var(--accent-yellow);
+  background: rgba(255, 214, 10, 0.18);
+  border-color: rgba(255, 214, 10, 0.55);
+}
+
+.night-capture {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
+}
+
+.night-capture[hidden] {
+  display: none;
+}
+
+.night-capture-track {
+  width: 100%;
+  min-width: 180px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+
+.night-capture-bar {
+  display: block;
+  height: 100%;
+  background: var(--accent-yellow);
+  transform-origin: left center;
+  transform: scaleX(0.02);
+  transition: transform 0.15s linear;
 }
 
 /* ON だがセンサーの許可待ち（タップで許可） */

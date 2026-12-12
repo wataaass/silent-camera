@@ -3,10 +3,10 @@ import { pickSharpestFrame } from './stabilizer.js';
 import {
   DEFAULT_COLOR_TUNING,
   applyCpuIspToCanvas,
-  captureDenoisedSource,
   computeIspUniforms,
   isIdentityUniforms,
 } from './isp.js';
+import { captureNightSource } from './night.js';
 
 export const IMAGE_FORMAT_PRESETS = {
   jpeg98: { id: 'jpeg98', mime: 'image/jpeg', quality: 0.98, ext: 'jpg', shortLabel: 'JPEG' },
@@ -236,7 +236,7 @@ export async function grabSilentPhotoFrame({
   aspectLabel = '4:3',
   tuning = DEFAULT_COLOR_TUNING,
   smartEnhance = false,
-  multiFrame = false,
+  night = null, // { frames, level, onProgress } のときナイトモードで重ねる
   sceneStats = null,
   ispRenderer = null,
   isDemoMode = false,
@@ -258,7 +258,7 @@ export async function grabSilentPhotoFrame({
     sceneStats,
   });
 
-  const useMultiFrame = Boolean(multiFrame && !isBurst && !isDemoMode);
+  const useNight = Boolean(night && night.frames > 1 && !isBurst && !isDemoMode);
   const pureIdentity = isIdentityUniforms(uniforms);
 
   const snapshotCanvas = document.createElement('canvas');
@@ -277,7 +277,7 @@ export async function grabSilentPhotoFrame({
   let frameW = vw;
   let frameH = vh;
   let frameRect = cropRect;
-  const useBestShot = Boolean(bestShot && !isBurst && !isDemoMode && !useMultiFrame);
+  const useBestShot = Boolean(bestShot && !isBurst && !isDemoMode && !useNight);
 
   try {
     if (useBestShot) {
@@ -290,7 +290,7 @@ export async function grabSilentPhotoFrame({
       }
     }
 
-    if (!useMultiFrame && pureIdentity) {
+    if (!useNight && pureIdentity) {
       // Fastest native pass-through path: zero WebGL upload, zero pixel processing, exact hardware colors
       snapCtx.imageSmoothingEnabled = true;
       snapCtx.imageSmoothingQuality = 'high';
@@ -301,7 +301,7 @@ export async function grabSilentPhotoFrame({
       snapCtx.drawImage(frameSource, frameRect.sx, frameRect.sy, sw, sh, 0, 0, sw, sh);
       rendered = true;
     } else if (
-      !useMultiFrame &&
+      !useNight &&
       ispRenderer &&
       ispRenderer.canRenderDimensions(frameW, frameH) &&
       ispRenderer.canRenderDimensions(sw, sh)
@@ -325,14 +325,16 @@ export async function grabSilentPhotoFrame({
     }
 
     if (!rendered) {
-      if (useMultiFrame) {
-        const denoised = await captureDenoisedSource({
+      if (useNight) {
+        const merged = await captureNightSource({
           videoEl,
           cropRect,
-          multiFrame: true,
+          frames: night.frames,
+          level: night.level,
+          onProgress: night.onProgress,
         });
-        srcCanvas = denoised.canvas;
-        framesUsed = denoised.framesUsed;
+        srcCanvas = merged.canvas;
+        framesUsed = merged.framesUsed;
 
         if (ispRenderer && ispRenderer.canRenderDimensions(sw, sh)) {
           const ok = ispRenderer.render({
@@ -376,6 +378,7 @@ export async function grabSilentPhotoFrame({
         aspectLabel,
         smartEnhance: Boolean(smartEnhance),
         framesUsed,
+        night: useNight,
         bestShotFrames: bestFrame ? bestFrame.frames : 0,
       },
     };
@@ -425,6 +428,7 @@ export async function encodeSilentPhotoFrame(captured) {
       colorSpace: 'srgb',
       enhanced: meta.smartEnhance,
       framesUsed: meta.framesUsed,
+      night: Boolean(meta.night),
       bestShotFrames: meta.bestShotFrames || 0,
       savedToPhotos: false,
       blob,

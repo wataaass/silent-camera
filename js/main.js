@@ -32,76 +32,11 @@ import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
-import { OcrEngine, tidyOcrText, takeGpuCrashMark } from './ocr.js';
+import { OcrEngine, tidyOcrText } from './ocr.js';
 import { warpDocument } from './docscan.js';
 import { extractOcrActions } from './ocr-links.js';
 import { ScanEditor } from './scan-editor.js';
-
-const BENCH_KEY = 'quietcam_ocr_bench_v1';
-
-function formatSec(ms) {
-  return `${(ms / 1000).toFixed(1)}秒`;
-}
-
-function loadBenchmark() {
-  try {
-    return JSON.parse(localStorage.getItem(BENCH_KEY) || 'null');
-  } catch {
-    return null;
-  }
-}
-
-function saveBenchmark(value) {
-  try {
-    localStorage.setItem(BENCH_KEY, JSON.stringify(value));
-  } catch {
-    // 保存できなくても計測は続ける
-  }
-}
-
-/** 速さ比べの途中でアプリが終わっていたら、どこで止まったかを結果として残す */
-function noteBenchmarkCrash() {
-  const b = loadBenchmark();
-  if (b?.state !== 'running') return;
-  const text =
-    b.step === 'gpu'
-      ? `いまの方式：${formatSec(b.baseMs || 0)}。GPUで計測している途中でアプリが終了しました。この端末ではGPUを使わないほうが安全です。`
-      : 'いまの方式で計測している途中でアプリが終了しました。もう一度お試しください。';
-  saveBenchmark({ state: 'done', text, at: Date.now() });
-}
-
-/** 速さを比べるための画像（文字の行が並んだ書類のような絵）を作る */
-async function makeBenchmarkImage() {
-  const c = document.createElement('canvas');
-  c.width = 1200;
-  c.height = 1600;
-  const x = c.getContext('2d');
-  x.fillStyle = '#ffffff';
-  x.fillRect(0, 0, c.width, c.height);
-  x.fillStyle = '#111111';
-  x.font = 'bold 56px sans-serif';
-  x.fillText('お知らせ 2026年12月', 80, 140);
-  x.font = '40px sans-serif';
-  const lines = [
-    '株式会社サンプル 東京都千代田区1-2-3',
-    'TEL 03-1234-5678 受付 9:00〜18:00',
-    '品名 数量 単価 金額',
-    'コピー用紙 A4 5 480 2,400',
-    'ボールペン 黒 12 110 1,320',
-    'クリアファイル 20 55 1,100',
-    '小計 4,820円 消費税 482円',
-    '合計 5,302円',
-    'お支払い期限 令和8年12月25日',
-    '振込先 サンプル銀行 本店 普通 1234567',
-    'ご不明な点はお問い合わせください',
-    'https://example.com/support',
-  ];
-  lines.forEach((line, i) => x.fillText(line, 80, 260 + i * 100));
-  const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92));
-  c.width = 0;
-  c.height = 0;
-  return blob;
-}
+import { NightDetector, NIGHT_FRAMES } from './night.js';
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -184,19 +119,17 @@ const DEFAULT_PREFS = {
   mirrorFront: true,
   gridEnabled: false,
   levelEnabled: false,
-  autoDownload: false,
   autoDeleteAfterSave: true, // 保存（共有/DL）後にアプリ内から自動削除。♥お気に入りは保護
   videoAudio: true,
   photoAspect: '4:3', // '4:3' | '16:9' | '1:1'
   timerSec: 0, // 0 | 3 | 10
   filterId: 'original',
   smartEnhance: false,
-  multiFrame: false,
+  nightAuto: true, // 暗いとき自動でナイトモード（数コマ重ねて明るく）
   stillShutter: false, // 静止待ちシャッター（端末が止まった瞬間に撮影）
   bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
   qrScan: true, // 写真モードで QR コードを読み取って表示する
   ocrAccurate: false, // 文字認識の高精度モード（大きいモデル PP-OCRv6 medium を使う）
-  ocrGpu: false, // 文字認識を WebGPU で動かす（テスト中。使えない端末では今までの方式）
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -254,7 +187,18 @@ function savePrefs(prefs) {
   }
 }
 
+// 試験的に入れていた「GPUで認識」と速さ比べの記録を消す（iPhone で落ちたため機能ごと外した）
+function removeGpuTestLeftovers() {
+  try {
+    localStorage.removeItem('quietcam_ocr_bench_v1');
+    localStorage.removeItem('quietcam_gpu_inflight');
+  } catch {
+    // ignore
+  }
+}
+
 function loadPrefs() {
+  removeGpuTestLeftovers();
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
@@ -265,7 +209,6 @@ function loadPrefs() {
         ...parsed,
         prefsVersion: 2,
         smartEnhance: false,
-        multiFrame: false,
         sharpness: DEFAULT_COLOR_TUNING.sharpness,
         temperature: 0,
         vibrance: 0,
@@ -333,6 +276,9 @@ class QuietCamApp {
       horizonLineEl: this.els.horizonLine,
     });
     this.motionGate = new MotionGate();
+    this.nightDetector = new NightDetector();
+    this._nightLevel = 0; // 0=明るい / 1=暗い / 2=とても暗い
+    this._nightOff = false; // 月アイコンでその場だけオフにしたとき
     // 許可済みの端末では起動後に最初の値が届いた時点で「許可待ち」表示を消す
     this.motionGate.onFirstData = () => this._syncStillShutterUI();
     this.gallery = new GalleryController({
@@ -344,18 +290,7 @@ class QuietCamApp {
       onCorrectItem: (item) => this._correctLibraryItem(item),
       onRegionOcrItem: (item) => this._readRegionOfItem(item),
     });
-    // 前回 GPU で文字認識している途中でアプリが終わっていたら、GPU を使う設定を止める
-    // 速さ比べの途中で終わっていたら、どこで止まったかを結果として残す
-    noteBenchmarkCrash();
-    this._gpuCrashed = takeGpuCrashMark();
-    if (this._gpuCrashed) {
-      if (this.prefs.ocrGpu) {
-        this.prefs.ocrGpu = false;
-        savePrefs(this.prefs);
-        this._gpuTurnedOff = true;
-      }
-    }
-    this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small', gpu: this.prefs.ocrGpu });
+    this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small' });
     this.scanEditor = new ScanEditor();
     this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
@@ -438,15 +373,15 @@ class QuietCamApp {
       settingRes: $('setting-resolution'),
       settingFmt: $('setting-format'),
       settingSmartEnhance: $('setting-smart-enhance'),
-      settingMultiFrame: $('setting-multi-frame'),
+      settingNightAuto: $('setting-night-auto'),
+      nightBtn: $('night-btn'),
+      nightCapture: $('night-capture'),
+      nightCaptureBar: $('night-capture-bar'),
       settingBestShot: $('setting-best-shot'),
       settingStillShutter: $('setting-still-shutter'),
       stillShutterBtn: $('still-shutter-btn'),
       settingQrScan: $('setting-qr-scan'),
       settingOcrAccurate: $('setting-ocr-accurate'),
-      settingOcrGpu: $('setting-ocr-gpu'),
-      ocrBenchBtn: $('ocr-bench-btn'),
-      ocrBenchResult: $('ocr-bench-result'),
       qrResult: $('qr-result'),
       qrResultBtn: $('qr-result-btn'),
       qrResultText: $('qr-result-text'),
@@ -472,7 +407,6 @@ class QuietCamApp {
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
       settingLevel: $('setting-level'),
-      settingAutoDl: $('setting-auto-download'),
       settingAutoDelete: $('setting-auto-delete'),
       settingVideoAudio: $('setting-video-audio'),
       settingLensRow: $('setting-lens-row'),
@@ -538,13 +472,9 @@ class QuietCamApp {
     });
 
     this._setupQrScanner();
+    this._setupNightDetector();
     this._setupOcr();
     this._setupUpdateCheck();
-    if (this._gpuTurnedOff) {
-      setTimeout(() => {
-        this.showToast('前回、GPUで文字認識している途中でアプリが終了したため、「GPUで認識」をオフにしました');
-      }, 1200);
-    }
 
     // Restore grid / level / still-shutter states
     if (this.prefs.stillShutter) {
@@ -989,7 +919,8 @@ class QuietCamApp {
   }
 
   _updateSilentPill(isDemo) {
-    this.els.silentPill.textContent = isDemo ? '無音 · DEMO' : '無音 · SILENT';
+    const pillSub = document.getElementById('silent-pill-sub');
+    if (pillSub) pillSub.textContent = isDemo ? ' · DEMO' : ' · SILENT';
     this.els.silentPill.classList.toggle('is-demo', isDemo);
   }
 
@@ -1274,14 +1205,6 @@ class QuietCamApp {
       this.ocr?.setModel(this.prefs.ocrAccurate ? 'medium' : 'small');
     });
 
-    this.els.settingOcrGpu?.addEventListener('change', (e) => {
-      this.prefs.ocrGpu = e.target.checked;
-      savePrefs(this.prefs);
-      this.ocr?.setGpu(this.prefs.ocrGpu);
-    });
-
-    this.els.ocrBenchBtn?.addEventListener('click', () => this._runOcrBenchmark());
-
     this.els.settingStillShutter?.addEventListener('change', (e) => {
       this._setStillShutter(e.target.checked);
     });
@@ -1297,9 +1220,17 @@ class QuietCamApp {
       this._setStillShutter(!this.prefs.stillShutter);
     });
 
-    this.els.settingMultiFrame.addEventListener('change', (e) => {
-      this.prefs.multiFrame = e.target.checked;
+    this.els.settingNightAuto.addEventListener('change', (e) => {
+      this.prefs.nightAuto = e.target.checked;
       savePrefs(this.prefs);
+      this._nightOff = false;
+      this._syncNightUI();
+    });
+
+    this.els.nightBtn.addEventListener('click', () => {
+      this._nightOff = !this._nightOff;
+      this._syncNightUI();
+      this.showToast(this._nightOff ? 'ナイトモード：オフ' : 'ナイトモード：オン');
     });
 
     this.els.settingMirror.addEventListener('change', (e) => {
@@ -1326,11 +1257,6 @@ class QuietCamApp {
       e.target.checked = this.prefs.levelEnabled;
       savePrefs(this.prefs);
       this._syncTrayButtons();
-    });
-
-    this.els.settingAutoDl.addEventListener('change', (e) => {
-      this.prefs.autoDownload = e.target.checked;
-      savePrefs(this.prefs);
     });
 
     this.els.settingAutoDelete?.addEventListener('change', (e) => {
@@ -1986,6 +1912,17 @@ class QuietCamApp {
           })
         : null;
 
+      // 暗いときはナイトモード：数コマ重ねる間、動かさないよう案内する
+      const nightLevel = !isBurst && !useScreenFlash && this._nightWillApply() ? this._nightLevel : 0;
+      const night = nightLevel
+        ? {
+            frames: NIGHT_FRAMES[nightLevel],
+            level: nightLevel,
+            onProgress: (done, total) => this._showNightCapture(done / total),
+          }
+        : null;
+      if (night) this._showNightCapture(0);
+
       const captured = await grabSilentPhotoFrame({
         videoEl: this.els.video,
         targetAspect,
@@ -1997,7 +1934,7 @@ class QuietCamApp {
         aspectLabel: aspectCfg.label,
         tuning: this._getTuning(),
         smartEnhance: this.prefs.smartEnhance,
-        multiFrame: this.prefs.multiFrame,
+        night,
         sceneStats,
         ispRenderer: this.captureRenderer,
         isDemoMode: this.camera.isDemoMode,
@@ -2005,6 +1942,7 @@ class QuietCamApp {
         bestShot: this.prefs.bestShot,
       });
 
+      if (night) this._hideNightCapture();
       if (useScreenFlash) {
         this.els.screenFlash.classList.remove('is-active');
       }
@@ -2021,9 +1959,6 @@ class QuietCamApp {
           const record = await encodeSilentPhotoFrame(captured);
           await saveMediaItem(record);
           if (shotForDocument) this._addDocPageWithCorrection(record);
-          if (this.prefs.autoDownload) {
-            downloadMediaItem(record);
-          }
           await this.gallery.notifyItemAdded(record);
         })
         .catch((err) => {
@@ -2036,6 +1971,7 @@ class QuietCamApp {
       this.els.screenFlash.classList.remove('is-active');
       this.showToast(err?.message || '撮影に失敗しました');
     } finally {
+      this._hideNightCapture();
       this.isCapturing = false;
     }
   }
@@ -2106,9 +2042,6 @@ class QuietCamApp {
             );
             return;
           }
-          if (this.prefs.autoDownload) {
-            downloadMediaItem(record);
-          }
           await this.gallery.notifyItemAdded(record);
           this.showToast(`無音ビデオを保存しました (${formatDuration(record.durationMs)})`);
         }
@@ -2178,6 +2111,7 @@ class QuietCamApp {
 
     this.els.shutterBtn.dataset.mode = nextMode;
     this.els.trayMicBtn.hidden = nextMode !== 'video';
+    this._syncNightUI();
     if (nextMode !== 'photo' && nextMode !== 'square') this._hideQrResult?.();
     this._syncDocSessionUI?.();
     if (nextMode === 'document' && this.ocr) {
@@ -2237,6 +2171,7 @@ class QuietCamApp {
     this.els.flashBtn.dataset.flash = this.flashMode;
     this.els.flashBadge.textContent = labels[this.flashMode] || 'オフ';
     this.els.flashBtn.classList.toggle('is-active', this.flashMode !== 'off');
+    this._syncNightUI();
   }
 
   _cycleQualityBadge() {
@@ -2451,7 +2386,6 @@ class QuietCamApp {
         thumbBlob,
       };
       await saveMediaItem(record);
-      if (this.prefs.autoDownload) downloadMediaItem(record);
       await this.gallery.notifyItemAdded(record);
       return record;
     } finally {
@@ -2597,90 +2531,6 @@ class QuietCamApp {
       })
     );
     box.hidden = items.length === 0;
-  }
-
-  /**
-   * いまの方式（wasm）と GPU（WebGPU）で同じ画像を読み、かかった時間を比べる。
-   * 1回目は準備（シェーダーの用意など）を含むので、2回目の時間を比べる。
-   * 途中でアプリが落ちても結果が分かるよう、1段ごとに端末へ保存する
-   */
-  async _runOcrBenchmark() {
-    const btn = this.els.ocrBenchBtn;
-    const out = this.els.ocrBenchResult;
-    if (!btn || !out || btn.disabled) return;
-    if (this._ocrActive) {
-      this.showToast('文字認識が終わってから比べてください');
-      return;
-    }
-    btn.disabled = true;
-    out.hidden = false;
-    const show = (text) => {
-      out.textContent = text;
-    };
-    const model = this.prefs.ocrAccurate ? 'medium' : 'small';
-    // メモリを空けるため、ふだん使う文字認識のエンジンをいったん止める（次に使うときにまた準備する）
-    if (this.ocr.isIdle) this.ocr.dispose();
-    const image = await makeBenchmarkImage();
-    const measure = async (gpu, label) => {
-      const engine = new OcrEngine({ model, gpu });
-      const off = engine.onProgress((m) => {
-        if (m.status === 'loading' && m.total) show(`${label}：データを準備中… ${Math.round((m.progress || 0) * 100)}%`);
-      });
-      try {
-        show(`${label}：準備中…`);
-        await engine.warmUp();
-        show(`${label}：計測中…`);
-        await engine.recognizePage(image);
-        const t0 = performance.now();
-        const r = await engine.recognizePage(image);
-        return { ms: performance.now() - t0, text: r.text, backend: engine.backend };
-      } finally {
-        off();
-        engine.dispose();
-      }
-    };
-    const finish = (text) => {
-      saveBenchmark({ state: 'done', text, at: Date.now() });
-      show(text);
-    };
-    try {
-      saveBenchmark({ state: 'running', step: 'wasm', at: Date.now() });
-      const base = await measure(false, 'いまの方式');
-      saveBenchmark({ state: 'running', step: 'gpu', baseMs: base.ms, at: Date.now() });
-      // 少し待って、前のエンジンのメモリが解放されてから GPU を始める
-      await new Promise((r) => setTimeout(r, 500));
-      const gpu = await measure(true, 'GPU');
-      if (gpu.backend !== 'webgpu') {
-        finish(`いまの方式：${formatSec(base.ms)}。この端末ではGPUを使えなかったため、比べられませんでした。`);
-        return;
-      }
-      const ratio = base.ms / gpu.ms;
-      const verdict =
-        ratio >= 1.15
-          ? `GPUのほうが約${ratio.toFixed(1)}倍速いです`
-          : ratio <= 0.87
-            ? `GPUのほうが約${(1 / ratio).toFixed(1)}倍遅いです`
-            : 'ほぼ同じ速さです';
-      const same = base.text.replace(/\s/g, '') === gpu.text.replace(/\s/g, '');
-      finish(
-        `いまの方式：${formatSec(base.ms)} ／ GPU：${formatSec(gpu.ms)}。${verdict}。` +
-          (same ? '読み取った文字は同じでした。' : '読み取った文字に違いがありました。')
-      );
-    } catch (err) {
-      finish(`比べられませんでした：${err?.message || '不明なエラー'}`);
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  /** 前回の速さ比べの結果を設定画面に出す */
-  _syncBenchmarkUI() {
-    const out = this.els.ocrBenchResult;
-    if (!out || this.els.ocrBenchBtn?.disabled) return;
-    const b = loadBenchmark();
-    if (!b?.text) return;
-    out.hidden = false;
-    out.textContent = `前回の結果：${b.text}`;
   }
 
   _closeOcr() {
@@ -2974,21 +2824,70 @@ class QuietCamApp {
     this.els.settingsModal.setAttribute('aria-hidden', 'true');
   }
 
+  // ---- ナイトモード ----
+  _setupNightDetector() {
+    const tick = () => {
+      if (document.hidden || this.gallery.isOpen() || !this.prefs.nightAuto || this.isCapturing) return;
+      if (this.mode !== 'photo' && this.mode !== 'square') return;
+      if (this.camera.isDemoMode) return;
+      const before = this._nightLevel;
+      this._nightLevel = this.nightDetector.sample(this.els.video);
+      // 明るいところへ戻ったら、その場のオフは解除する
+      if (this._nightLevel === 0) this._nightOff = false;
+      if (before !== this._nightLevel) this._syncNightUI();
+    };
+    window.setInterval(tick, 700);
+  }
+
+  _nightWillApply() {
+    return (
+      Boolean(this.prefs.nightAuto) &&
+      this._nightLevel > 0 &&
+      !this._nightOff &&
+      this.flashMode === 'off' &&
+      (this.mode === 'photo' || this.mode === 'square') &&
+      !this.camera.isDemoMode
+    );
+  }
+
+  _syncNightUI() {
+    const btn = this.els.nightBtn;
+    if (!btn) return;
+    const visible =
+      Boolean(this.prefs.nightAuto) &&
+      this._nightLevel > 0 &&
+      (this.mode === 'photo' || this.mode === 'square');
+    btn.hidden = !visible;
+    btn.closest('.top-bar')?.classList.toggle('has-night', visible);
+    const on = this._nightWillApply();
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', on ? 'ナイトモード：オン（押すとオフ）' : 'ナイトモード：オフ（押すとオン）');
+  }
+
+  _showNightCapture(ratio) {
+    const el = this.els.nightCapture;
+    if (!el) return;
+    el.hidden = false;
+    this.els.nightCaptureBar.style.transform = `scaleX(${Math.max(0.02, Math.min(1, ratio))})`;
+  }
+
+  _hideNightCapture() {
+    if (this.els.nightCapture) this.els.nightCapture.hidden = true;
+  }
+
   _syncSettingsUI() {
     this.els.settingRes.value = this.prefs.resolutionPreset;
     this.els.settingFmt.value = this.prefs.formatPreset;
     this.els.settingSmartEnhance.checked = Boolean(this.prefs.smartEnhance);
-    this.els.settingMultiFrame.checked = Boolean(this.prefs.multiFrame);
+    this.els.settingNightAuto.checked = Boolean(this.prefs.nightAuto);
     if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
     if (this.els.settingQrScan) this.els.settingQrScan.checked = Boolean(this.prefs.qrScan);
     if (this.els.settingOcrAccurate) this.els.settingOcrAccurate.checked = Boolean(this.prefs.ocrAccurate);
-    if (this.els.settingOcrGpu) this.els.settingOcrGpu.checked = Boolean(this.prefs.ocrGpu);
-    this._syncBenchmarkUI();
     this._syncStillShutterUI();
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);
     this.els.settingLevel.checked = Boolean(this.prefs.levelEnabled);
-    this.els.settingAutoDl.checked = Boolean(this.prefs.autoDownload);
     if (this.els.settingAutoDelete) {
       this.els.settingAutoDelete.checked = Boolean(this.prefs.autoDeleteAfterSave);
     }
