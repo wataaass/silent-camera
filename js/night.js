@@ -216,6 +216,7 @@ export async function captureNightSource({ videoEl, cropRect, frames = 4, level 
   const pixels = sw * sh;
   const acc = new Uint16Array(pixels * 3);
   let ref = null;
+  let refPatch = null;
   let used = 0;
   let thresholds = null;
   try {
@@ -272,9 +273,12 @@ export async function captureNightSource({ videoEl, cropRect, frames = 4, level 
         const bh = ph + 2 * (pad + Math.abs(dy));
         const bx = ox - pad - Math.abs(dx);
         const by = oy - pad - Math.abs(dy);
-        const refPatch = big(ref.img, bx, by, bw, bh);
+        // 参照フレームは固定。ずれ探しに使う範囲が同じなら、輝度も同一になる。
+        if (!refPatch || refPatch.x !== bx || refPatch.y !== by) {
+          refPatch = { x: bx, y: by, gray: big(ref.img, bx, by, bw, bh) };
+        }
         const curPatch = big(fr.img, bx, by, bw, bh);
-        const s2 = findShift(refPatch, curPatch, bw, bh, { cx: dx, cy: dy, r: r2, step: 2 });
+        const s2 = findShift(refPatch.gray, curPatch, bw, bh, { cx: dx, cy: dy, r: r2, step: 2 });
         dx = s2.dx;
         dy = s2.dy;
       }

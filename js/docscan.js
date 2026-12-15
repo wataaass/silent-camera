@@ -160,8 +160,13 @@ function edgeMap(rgba, w, h) {
     }
   }
   // 強い輪郭だけ残す（細らせた点の上位 30% かつ一定以上）
-  const sorted = Array.from(thin).filter((v) => v > 0).sort((a, b) => a - b);
-  const thr = Math.max(10, sorted.length ? sorted[Math.floor(sorted.length * 0.7)] : 0);
+  // 極大点だけを、勾配の比較に使い終えた作業領域に詰めて数値順に並べる。
+  let count = 0;
+  for (let i = 0; i < thin.length; i += 1) {
+    if (thin[i] > 0) mag[count++] = thin[i];
+  }
+  const sorted = mag.subarray(0, count).sort();
+  const thr = Math.max(10, count ? sorted[Math.floor(count * 0.7)] : 0);
   const edge = new Uint8Array(w * h);
   for (let i = 0; i < thin.length; i += 1) if (thin[i] >= thr) edge[i] = 1;
   // 横向きの線・縦向きの線の輪郭までの距離（少し曲がった縁でも、近くに輪郭があれば辺として数える）
@@ -238,19 +243,13 @@ function houghLines(edge, ang, w, h) {
     }
   }
   // 斜めの線は、画素の段差で票が隣の ρ の升に割れる。前後の升と合わせて山を見る
-  const sm = new Float32Array(thetaSteps * rhoSize);
-  for (let t = 0; t < thetaSteps; t += 1) {
-    for (let r = 1; r < rhoSize - 1; r += 1) {
-      const o = t * rhoSize + r;
-      sm[o] = acc[o - 1] + acc[o] + acc[o + 1];
-    }
-  }
-  // 山を拾う（近くの山は1本にまとめる）
+  // 山を拾う（近くの山は1本にまとめる）。平滑化した票はここで直接計算する。
   const minVotes = Math.min(w, h) * 0.2;
   const peaks = [];
   for (let t = 0; t < thetaSteps; t += 1) {
-    for (let r = 0; r < rhoSize; r += 1) {
-      const v = sm[t * rhoSize + r];
+    for (let r = 1; r < rhoSize - 1; r += 1) {
+      const o = t * rhoSize + r;
+      const v = acc[o - 1] + acc[o] + acc[o + 1];
       if (v >= minVotes) peaks.push({ t, r, v });
     }
   }
@@ -706,15 +705,15 @@ export function detectDocumentQuad(source) {
     else vert.push(l);
   }
 
+  // 同じ縦横の直線の交点は、どの四角形の候補にも共通。
+  const crossings = horiz.map((hLine) => vert.map((vLine) => intersect(hLine, vLine)));
   const imgArea = w * h;
   let best = null;
   for (let i = 0; i < horiz.length; i += 1) {
     for (let j = i + 1; j < horiz.length; j += 1) {
       for (let k = 0; k < vert.length; k += 1) {
         for (let m = k + 1; m < vert.length; m += 1) {
-          const hs = [horiz[i], horiz[j]];
-          const vs = [vert[k], vert[m]];
-          const pts = [intersect(hs[0], vs[0]), intersect(hs[0], vs[1]), intersect(hs[1], vs[1]), intersect(hs[1], vs[0])];
+          const pts = [crossings[i][k], crossings[i][m], crossings[j][m], crossings[j][k]];
           if (pts.some((p) => !p || p.x < -0.1 * w || p.x > 1.1 * w || p.y < -0.1 * h || p.y > 1.1 * h)) continue;
           const q = orderCorners(pts);
           if (!isConvex(q)) continue;
@@ -725,7 +724,9 @@ export function detectDocumentQuad(source) {
           if (Math.min(...sides) < Math.min(w, h) * 0.15) continue;
           if (Math.min(sides[0], sides[2]) / Math.max(sides[0], sides[2]) < 0.35) continue;
           if (Math.min(sides[1], sides[3]) / Math.max(sides[1], sides[3]) < 0.35) continue;
-          const borderCount = [...hs, ...vs].filter((l) => l.border).length;
+          const borderCount =
+            Number(Boolean(horiz[i].border)) + Number(Boolean(horiz[j].border)) +
+            Number(Boolean(vert[k].border)) + Number(Boolean(vert[m].border));
           if (borderCount === 4) continue; // 写真の縁だけ ＝ 何も見つけていない
           const level = interiorLevel(q, gray, w, h);
           const sup = q.map((p, n) => {

@@ -292,6 +292,20 @@ function boxPoints(box) {
   ];
 }
 
+/** 1つの行で大きく離れた横書きの文字列は、列の区切りをタブで残す。 */
+function rowText(row) {
+  return row.map((item, i) => {
+    if (i === 0) return item.text;
+    const a = row[i - 1].box;
+    const b = item.box;
+    const sameBand = a && b && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+      >= 0.5 * Math.min(a.height, b.height);
+    const gap = sameBand && a.width >= a.height * 1.5 && b.width >= b.height * 1.5
+      && b.x - (a.x + a.width) >= 2.5 * Math.max(a.height, b.height);
+    return (gap ? '\t' : ' ') + item.text;
+  }).join('');
+}
+
 async function recognize({ width, height, buffer }) {
   const service = await initEngine();
   const results = await service.recognize(
@@ -318,7 +332,7 @@ async function recognize({ width, height, buffer }) {
       if (text) lines.push({ text, points: boxPoints(r.box), confidence: r.confidence });
     }
   }
-  return { text: processed.text || '', lines, confidence: processed.confidence };
+  return { text: (processed.lines || []).map(rowText).join('\n'), lines, confidence: processed.confidence };
 }
 
 self.onmessage = async (e) => {

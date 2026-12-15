@@ -88,8 +88,8 @@ function formatExifDateTime(timestampMs = Date.now()) {
 export async function injectJpegExif(blob, timestampMs = Date.now()) {
   if (!blob || blob.type !== 'image/jpeg') return blob;
   try {
-    const srcBuf = await blob.arrayBuffer();
-    const src = new Uint8Array(srcBuf);
+    // マーカーと APP0 の長さだけ読み、JPEG 本体を JS の配列にコピーしない。
+    const src = new Uint8Array(await blob.slice(0, 6).arrayBuffer());
     if (src.length < 4 || src[0] !== 0xff || src[1] !== 0xd8) {
       return blob;
     }
@@ -181,16 +181,12 @@ export async function injectJpegExif(blob, timestampMs = Date.now()) {
     let insertAt = 2;
     if (src.length >= 6 && src[2] === 0xff && src[3] === 0xe0) {
       const app0Len = (src[4] << 8) | src[5];
-      if (4 + app0Len <= src.length) {
+      if (4 + app0Len <= blob.size) {
         insertAt = 4 + app0Len;
       }
     }
 
-    const out = new Uint8Array(src.length + app1.length);
-    out.set(src.subarray(0, insertAt), 0);
-    out.set(app1, insertAt);
-    out.set(src.subarray(insertAt), insertAt + app1.length);
-    return new Blob([out], { type: 'image/jpeg' });
+    return new Blob([blob.slice(0, insertAt), app1, blob.slice(insertAt)], { type: 'image/jpeg' });
   } catch {
     return blob;
   }

@@ -262,7 +262,7 @@ export class GalleryController {
   }
 
   async open({ openLatest = false } = {}) {
-    await this.refresh();
+    await this.refresh({ opening: true });
     this.modalEl.classList.add('is-open');
     this.modalEl.setAttribute('aria-hidden', 'false');
     if (openLatest && this.items.length > 0) {
@@ -280,10 +280,11 @@ export class GalleryController {
     this._updateSelectUI();
   }
 
-  async refresh() {
+  async refresh({ opening = false } = {}) {
     this.allItems = await listMediaItems();
     this._applyFilter();
-    this._renderGrid();
+    // 起動時はカメラ画面のサムネイルだけ。グリッドは開くときに組み立てる。
+    if (opening || this.isOpen()) this._renderGrid();
     if (typeof this.onLibraryChange === 'function') {
       this.onLibraryChange(this.allItems);
     }
