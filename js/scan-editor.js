@@ -71,6 +71,7 @@ export class ScanEditor {
   async _openNow(blob, { purpose = 'document' } = {}) {
     const source = await createImageBitmap(blob);
     this.source = source;
+    this._previewDrawn = false;
     this._detected = detectDocumentQuad(source);
     const region = purpose === 'region';
     this.heading.textContent = region ? '読む範囲' : '台形補正';
@@ -112,6 +113,7 @@ export class ScanEditor {
     this.root.classList.remove('is-open');
     this.root.setAttribute('aria-hidden', 'true');
     this.loupe.hidden = true;
+    this.source = null;
     resolve(result);
   }
 
@@ -133,15 +135,21 @@ export class ScanEditor {
     this._layout = { scale, ox, oy };
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.canvas.width = Math.round(dw * dpr);
-    this.canvas.height = Math.round(dh * dpr);
+    const previewWidth = Math.round(dw * dpr);
+    const previewHeight = Math.round(dh * dpr);
+    // 四隅だけの変更では、同じ大きさの元画像を描き直さない。
+    if (!this._previewDrawn || this.canvas.width !== previewWidth || this.canvas.height !== previewHeight) {
+      this.canvas.width = previewWidth;
+      this.canvas.height = previewHeight;
+      const ctx = this.canvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, previewWidth, previewHeight);
+      this._previewDrawn = true;
+    }
     this.canvas.style.width = `${dw}px`;
     this.canvas.style.height = `${dh}px`;
     this.canvas.style.left = `${ox}px`;
     this.canvas.style.top = `${oy}px`;
-    const ctx = this.canvas.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(src, 0, 0, this.canvas.width, this.canvas.height);
     this.overlay.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
     this._drawQuad();
   }
@@ -165,6 +173,7 @@ export class ScanEditor {
   _bindHandle(el, index) {
     let start = null;
     el.addEventListener('pointerdown', (e) => {
+      if (!this.source) return;
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       el.classList.add('is-dragging');
@@ -172,7 +181,7 @@ export class ScanEditor {
       this._showLoupe(index);
     });
     el.addEventListener('pointermove', (e) => {
-      if (!start) return;
+      if (!start || !this.source) return;
       const { scale } = this._layout;
       const w = this.source.width;
       const h = this.source.height;
@@ -192,6 +201,7 @@ export class ScanEditor {
     el.addEventListener('pointercancel', end);
     // キーボードでも少しずつ動かせるようにする
     el.addEventListener('keydown', (e) => {
+      if (!this.source) return;
       const step = (e.shiftKey ? 20 : 4) / this._layout.scale;
       const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
       if (!d) return;

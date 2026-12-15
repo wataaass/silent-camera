@@ -2444,10 +2444,11 @@ class QuietCamApp {
           total > 1 ? texts.map((t, idx) => `── ${idx + 1}ページ ──\n${t}`).join('\n\n') : texts[0];
         this._renderOcrLinks(texts.join('\n'));
       }
+      const chars = texts.join('').replace(/\s/g, '').length;
+      // テキストのコピーは、PDFの作成や部品の読み込みを待たずに使える。
+      this.els.ocrCopyBtn.disabled = chars === 0;
       if (textOnly) {
-        const chars = texts.join('').replace(/\s/g, '').length;
         this._setOcrStatus(chars > 0 ? `完了：${chars}文字を認識しました` : '完了：文字は見つかりませんでした', { progress: 1 });
-        this.els.ocrCopyBtn.disabled = chars === 0;
         return;
       }
       this._setOcrStatus('PDF を作成中…', { progress: 1 });
@@ -2455,7 +2456,6 @@ class QuietCamApp {
       if (runId !== this._ocrRunId) return;
       this._ocrPdfBlob = new Blob([merged], { type: 'application/pdf' });
       this._ocrPdfName = makeTimestampFilename('pdf');
-      const chars = texts.join('').replace(/\s/g, '').length;
       this._setOcrStatus(
         chars > 0
           ? `完了：${total}ページ・${chars}文字を認識しました`
@@ -2463,7 +2463,6 @@ class QuietCamApp {
         { progress: 1 }
       );
       this.els.ocrPdfBtn.disabled = false;
-      this.els.ocrCopyBtn.disabled = chars === 0;
     } catch (err) {
       if (runId !== this._ocrRunId) return;
       this._setOcrStatus(err?.message || '文字認識に失敗しました', { error: true });

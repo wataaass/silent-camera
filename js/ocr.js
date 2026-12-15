@@ -50,11 +50,11 @@ function loadScript(src, integrity, globalName) {
   return scriptPromises.get(src);
 }
 
-/** 日本語の文字の間に入る余計な空白を取る（コピー用のテキストだけに使う） */
+/** 日本語の文字間の半角空白1つだけを詰め、列を示すタブや連続空白は残す。 */
 export function tidyOcrText(text) {
   if (!text) return '';
   const cjk = '\\u3000-\\u303f\\u3040-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef';
-  const re = new RegExp(`([${cjk}])[ \\t]+(?=[${cjk}])`, 'g');
+  const re = new RegExp(`([${cjk}]) (?=[${cjk}])`, 'g');
   return text
     .replace(re, '$1')
     .replace(/[ \t]+\n/g, '\n')
@@ -113,11 +113,17 @@ export async function prepareOcrImage(blob, maxEdge = MAX_EDGE) {
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(bmp, 0, 0, width, height);
     const pixels = ctx.getImageData(0, 0, width, height).data;
-    const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
-    canvas.width = 0;
-    canvas.height = 0;
-    if (!jpeg) throw new Error('画像を準備できませんでした');
-    return { width, height, pixels, jpeg };
+    // PDF用の画像を書き出している間に、ワーカーで文字の読み取りを進められる。
+    const jpegReady = new Promise((resolve, reject) => {
+      canvas.toBlob((jpeg) => {
+        if (jpeg) resolve(jpeg);
+        else reject(new Error('画像を準備できませんでした'));
+      }, 'image/jpeg', 0.88);
+    }).finally(() => {
+      canvas.width = 0;
+      canvas.height = 0;
+    });
+    return { width, height, pixels, jpegReady };
   } finally {
     bmp.close?.();
   }
@@ -394,9 +400,12 @@ export class OcrEngine {
   recognizePage(photoBlob) {
     const run = async () => {
       await this.warmUp();
-      const { width, height, pixels, jpeg } = await prepareOcrImage(photoBlob);
+      const { width, height, pixels, jpegReady } = await prepareOcrImage(photoBlob);
       const buffer = pixels.buffer;
-      const result = await this._call({ type: 'recognize', width, height, buffer }, [buffer]);
+      const [result, jpeg] = await Promise.all([
+        Promise.resolve().then(() => this._call({ type: 'recognize', width, height, buffer }, [buffer])),
+        jpegReady,
+      ]);
       const lines = (result.lines || []).map((line) => ({ ...line, text: fixJapaneseOcr(line.text) }));
       return {
         text: fixJapaneseOcr(result.text || ''),

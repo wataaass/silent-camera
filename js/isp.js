@@ -736,20 +736,29 @@ export function applyIspToImageData(imageData, uniforms, { skipSharpen = false }
 
   // Stage 2: Optional 5-tap luma CAS sharpening
   if (!skipSharpen && u.sharpness > 0.005 && width >= 4 && height >= 4) {
-    const luma = new Float32Array(totalPixels);
-    for (let p = 0, i = 0; p < totalPixels; p++, i += 4) {
-      luma[p] = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
-    }
-
+    // 各行を書き換える前に元の輝度を読み、上下を含む3行だけ保持する。
+    const rows = [new Float32Array(width), new Float32Array(width), new Float32Array(width)];
+    const readLuma = (y) => {
+      const line = rows[y % 3];
+      for (let x = 0, i = y * width * 4; x < width; x++, i += 4) {
+        line[x] = (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+      }
+    };
+    readLuma(0);
+    readLuma(1);
     for (let y = 1; y < height - 1; y++) {
+      readLuma(y + 1);
+      const above = rows[(y - 1) % 3];
+      const center = rows[y % 3];
+      const below = rows[(y + 1) % 3];
       const row = y * width;
       for (let x = 1; x < width - 1; x++) {
         const p = row + x;
-        const lc = luma[p];
-        const lt = luma[p - width];
-        const lb = luma[p + width];
-        const ll = luma[p - 1];
-        const lr = luma[p + 1];
+        const lc = center[x];
+        const lt = above[x];
+        const lb = below[x];
+        const ll = center[x - 1];
+        const lr = center[x + 1];
 
         const minL = Math.min(lc, lt, lb, ll, lr);
         const maxL = Math.max(lc, lt, lb, ll, lr);
