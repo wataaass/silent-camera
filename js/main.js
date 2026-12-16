@@ -7,7 +7,6 @@ import {
   computeIspUniforms,
 } from './isp.js';
 import {
-  initDB,
   saveMediaItem,
   getStorageSummary,
   clearAllMedia,
@@ -428,7 +427,6 @@ class QuietCamApp {
   }
 
   async init() {
-    await initDB();
     this._registerServiceWorker();
     this._buildFilterStrip();
     this._buildZoomArcTicks();
@@ -471,11 +469,20 @@ class QuietCamApp {
       this.level.setLevelEnabled(true, { fromUserGesture: false });
     }
 
-    await this.gallery.refresh();
     this._applyMode('photo');
     this._applyPreviewVisuals();
 
-    await this.launchCamera();
+    // カメラの起動は、ストレージの初期化やライブラリ一覧を待たない。
+    const cameraReady = this.launchCamera();
+    const galleryReady = this.gallery.refresh({ notify: false })
+      .then(() => {
+        // 読み込み中に撮った写真のサムネイルを、古い一覧の先頭で上書きしない。
+        if (!this._pendingSaveCount) this._updateGalleryThumb(this.gallery.allItems);
+      })
+      .catch((err) => console.warn('ライブラリの読み込みに失敗', err));
+    // 読み込み後に保存・削除・ライブラリ表示を行い、件数の更新順序を守る。
+    this._saveQueue = galleryReady;
+    await Promise.all([cameraReady, galleryReady]);
   }
 
   _registerServiceWorker() {
@@ -1974,6 +1981,7 @@ class QuietCamApp {
         this.els.app.classList.remove('is-recording-active');
         if (record) {
           try {
+            await this._saveQueue;
             await saveMediaItem(record);
           } catch (err) {
             // アプリ内に保存できなくても動画を失わないよう、その場でダウンロードする

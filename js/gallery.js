@@ -274,12 +274,12 @@ export class GalleryController {
     this._updateSelectUI();
   }
 
-  async refresh({ opening = false } = {}) {
+  async refresh({ opening = false, notify = true } = {}) {
     this.allItems = await listMediaItems();
     this._applyFilter();
     // 起動時はカメラ画面のサムネイルだけ。グリッドは開くときに組み立てる。
     if (opening || this.isOpen()) this._renderGrid();
-    if (typeof this.onLibraryChange === 'function') {
+    if (notify && typeof this.onLibraryChange === 'function') {
       this.onLibraryChange(this.allItems);
     }
   }
