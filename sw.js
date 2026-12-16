@@ -21,11 +21,9 @@ const PRECACHE_URLS = [
   './js/level.js',
   './js/stabilizer.js',
   './js/qr.js',
-  './js/ocr.js',
-  './js/ocr-worker.js',
+  './js/pdf.js',
   './js/docscan.js',
   './js/scan-editor.js',
-  './js/ocr-links.js',
   './js/gallery.js',
   './js/main.js'
 ];
@@ -42,32 +40,13 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME && !key.startsWith('quietcam-ocr-'))
+          .filter((key) => key !== CACHE_NAME && (key.startsWith('quietcam-shell-') || key.startsWith('quietcam-ocr-')))
           .map((key) => caches.delete(key))
       )
     )
   );
   self.clients.claim();
 });
-
-// 文字認識を複数スレッドで動かすには、ページが cross-origin isolated である必要がある。
-// GitHub Pages ではヘッダーを設定できないので、このアプリ自身のファイルを返すときに Service Worker が付ける。
-// （外部のファイルは CORS で取るので、require-corp でも読み込める）
-const ISOLATION_HEADERS = {
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  'Cross-Origin-Embedder-Policy': 'require-corp'
-};
-
-function withIsolation(response) {
-  if (!response || response.type !== 'basic' || response.status === 0) return response;
-  const headers = new Headers(response.headers);
-  Object.entries(ISOLATION_HEADERS).forEach(([k, v]) => headers.set(k, v));
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers
-  });
-}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -89,9 +68,7 @@ self.addEventListener('fetch', (event) => {
 
   const cacheKey = request.mode === 'navigate' ? './index.html' : request;
 
-  event.respondWith(
-    respond().then(withIsolation)
-  );
+  event.respondWith(respond());
 
   async function respond() {
     return caches.open(CACHE_NAME).then(async (cache) => {

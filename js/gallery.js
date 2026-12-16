@@ -16,11 +16,10 @@ import {
 import { getFilterById } from './filters.js';
 
 export class GalleryController {
-  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems, onOcrItems, onCorrectItem, onRegionOcrItem }) {
+  constructor({ onLibraryChange, onQuickUpdate, onToast, onExportItems, onPdfItems, onCorrectItem }) {
     this.onLibraryChange = onLibraryChange;
-    this.onOcrItems = onOcrItems;
+    this.onPdfItems = onPdfItems;
     this.onCorrectItem = onCorrectItem;
-    this.onRegionOcrItem = onRegionOcrItem;
     this.onExportItems = onExportItems;
     this.onQuickUpdate = onQuickUpdate;
     this.onToast = onToast;
@@ -46,9 +45,8 @@ export class GalleryController {
     this.lightboxCounterEl = document.getElementById('lightbox-counter');
     this.lightboxInfoBtn = document.getElementById('lightbox-info-btn');
     this.lightboxFavBtn = document.getElementById('lightbox-fav-btn');
-    this.lightboxOcrBtn = document.getElementById('lightbox-ocr-btn');
+    this.lightboxPdfBtn = document.getElementById('lightbox-pdf-btn');
     this.lightboxScanBtn = document.getElementById('lightbox-scan-btn');
-    this.lightboxRegionBtn = document.getElementById('lightbox-region-btn');
     this.lightboxTextBtn = document.getElementById('lightbox-text-btn');
     this.lightboxTextMenu = document.getElementById('lightbox-text-menu');
     this.lightboxStageEl = document.getElementById('lightbox-stage');
@@ -112,7 +110,7 @@ export class GalleryController {
     this.lightboxBackBtn.addEventListener('click', () => this.closeLightbox());
     this.lightboxInfoBtn.addEventListener('click', () => this.toggleInfoDrawer());
     this.lightboxFavBtn?.addEventListener('click', () => this._toggleFavoriteCurrent());
-    // 文字の機能はひとつのメニューにまとめている。項目を選んだら閉じてから実行する
+    // 書類の機能はひとつのメニューにまとめている。項目を選んだら閉じてから実行する
     this.lightboxTextBtn?.addEventListener('click', () => this._setTextMenu(!this._textMenuOpen));
     this.lightboxTextMenu?.querySelectorAll('[data-text-menu-close], .text-menu-item').forEach((el) => {
       el.addEventListener('click', () => this._setTextMenu(false));
@@ -123,13 +121,9 @@ export class GalleryController {
         this._setTextMenu(false);
       }
     }, true);
-    this.lightboxOcrBtn?.addEventListener('click', () => {
+    this.lightboxPdfBtn?.addEventListener('click', () => {
       const item = this.items[this.activeIndex];
-      if (item && item.type !== 'video') this.onOcrItems?.([item]);
-    });
-    this.lightboxRegionBtn?.addEventListener('click', () => {
-      const item = this.items[this.activeIndex];
-      if (item && item.type !== 'video') this.onRegionOcrItem?.(item);
+      if (item && item.type !== 'video') this.onPdfItems?.([item]);
     });
     this.lightboxScanBtn?.addEventListener('click', () => {
       const item = this.items[this.activeIndex];
@@ -144,7 +138,7 @@ export class GalleryController {
         this.onToast?.('PDF にできるのは写真だけです');
         return;
       }
-      this.onOcrItems?.(targets);
+      this.onPdfItems?.(targets);
     });
     this.lightboxPrevBtn.addEventListener('click', () => this.stepLightbox(-1));
     this.lightboxNextBtn.addEventListener('click', () => this.stepLightbox(1));

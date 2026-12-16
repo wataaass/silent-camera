@@ -358,19 +358,6 @@
           </section>
 
           <section class="settings-group">
-            <h3 class="settings-group-title">文字認識</h3>
-            <div class="settings-card">
-              <div class="settings-row">
-                <label for="setting-ocr-accurate">高精度モード</label>
-                <input id="setting-ocr-accurate" class="ios-switch" type="checkbox" />
-              </div>
-            </div>
-            <p class="settings-hint">
-              ※ 大きい認識データ（約150MB）を使い、読み間違いを少し減らします。そのぶん認識に時間がかかります（目安は通常の3〜4倍）。オンにして初めて文字認識を使うときに、データをダウンロードします。
-            </p>
-          </section>
-
-          <section class="settings-group">
             <h3 class="settings-group-title">保存</h3>
             <div class="settings-card">
               <div class="settings-row">
@@ -521,11 +508,10 @@
                 <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z" />
               </svg>
             </button>
-            <button id="lightbox-text-btn" class="icon-circle-btn" type="button" aria-label="文字を読む・台形補正" aria-haspopup="menu" aria-expanded="false" title="文字">
+            <button id="lightbox-text-btn" class="icon-circle-btn" type="button" aria-label="PDF・台形補正" aria-haspopup="menu" aria-expanded="false" title="書類">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M4 7V5h16v2" />
-                <path d="M12 5v14" />
-                <path d="M9 19h6" />
+                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                <path d="M14 3v5h5M8.5 13h7m-7 3.5H13" />
               </svg>
             </button>
           <button id="lightbox-info-btn" class="icon-circle-btn" type="button" aria-label="撮影情報">
@@ -538,25 +524,18 @@
           </div>
         </header>
 
-        <!-- 文字の機能（文字認識・範囲を選んで読む・台形補正）をまとめたメニュー -->
+        <!-- 書類の機能（画像PDF・台形補正）をまとめたメニュー -->
         <div id="lightbox-text-menu" class="text-menu" hidden>
           <div class="text-menu-backdrop" data-text-menu-close></div>
-          <div class="text-menu-sheet" role="menu" aria-label="文字">
-          <button id="lightbox-ocr-btn" class="text-menu-item" type="button" role="menuitem">
+          <div class="text-menu-sheet" role="menu" aria-label="書類">
+          <button id="lightbox-pdf-btn" class="text-menu-item" type="button" role="menuitem">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
               <polyline points="14 3 14 8 19 8" />
               <line x1="8.5" y1="13" x2="15.5" y2="13" />
               <line x1="8.5" y1="16.5" x2="13" y2="16.5" />
             </svg>
-            <span class="text-menu-label"><strong>文字を読む・PDF</strong><small>写真全体の文字を読み取ります</small></span>
-          </button>
-          <button id="lightbox-region-btn" class="text-menu-item" type="button" role="menuitem">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3" />
-              <path d="M8.5 9h7M12 9v7" />
-            </svg>
-            <span class="text-menu-label"><strong>範囲を選んで読む</strong><small>四隅を動かして、読みたいところだけ</small></span>
+            <span class="text-menu-label"><strong>画像PDFにする</strong><small>写真1枚をPDFにします</small></span>
           </button>
           <button id="lightbox-scan-btn" class="text-menu-item" type="button" role="menuitem">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -592,7 +571,7 @@
       </div>
     </div>
 
-    <!-- OCR / PDF sheet -->
+    <!-- 画像PDF sheet -->
     <div id="scan-editor" class="scan-editor" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="scan-heading">
       <header class="scan-header">
         <button id="scan-skip-btn" class="scan-text-btn" type="button">補正しない</button>
@@ -615,24 +594,21 @@
       </div>
     </div>
 
-    <div id="ocr-modal" class="sheet-modal ocr-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ocr-heading">
+    <div id="pdf-modal" class="sheet-modal pdf-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="pdf-heading">
       <div class="sheet-panel">
         <div class="sheet-handle"></div>
         <header class="sheet-header">
-          <h2 id="ocr-heading">文字認識・PDF</h2>
-          <button id="ocr-close-btn" class="sheet-done-btn" type="button">閉じる</button>
+          <h2 id="pdf-heading">画像PDF</h2>
+          <button id="pdf-close-btn" class="sheet-done-btn" type="button">閉じる</button>
         </header>
-        <div class="sheet-body ocr-body">
-          <p id="ocr-status" class="ocr-status" aria-live="polite">準備中…</p>
-          <div class="ocr-progress" aria-hidden="true"><div id="ocr-progress-bar" class="ocr-progress-bar"></div></div>
-          <textarea id="ocr-text" class="ocr-text" readonly placeholder="認識した文字がここに表示されます"></textarea>
-          <div id="ocr-links" class="ocr-links" hidden aria-label="見つかった電話番号・URL・メールアドレス"></div>
-          <div class="ocr-actions">
-            <button id="ocr-pdf-btn" class="primary-pill-btn" type="button" disabled>PDFを保存 / 共有</button>
-            <button id="ocr-copy-btn" class="secondary-pill-btn" type="button" disabled>テキストをコピー</button>
+        <div class="sheet-body pdf-body">
+          <p id="pdf-status" class="pdf-status" aria-live="polite">準備中…</p>
+          <div class="pdf-progress" aria-hidden="true"><div id="pdf-progress-bar" class="pdf-progress-bar"></div></div>
+          <div class="pdf-actions">
+            <button id="pdf-save-btn" class="primary-pill-btn" type="button" disabled>PDFを保存 / 共有</button>
           </div>
           <p class="settings-hint">
-            ※ 文字認識は端末の中で行い、写真は外部に送りません。初めて使うときだけ、認識用のデータ（約46MB、高精度モードでは約150MB）をダウンロードします。PDF は写真の上に透明な文字を重ねたもので、文字の検索やコピーができます。
+            ※ 写真だけを含むPDFです。文字の検索やコピーはできません。写真は外部に送りません。
           </p>
         </div>
       </div>
