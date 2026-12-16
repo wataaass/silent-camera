@@ -2396,37 +2396,37 @@ body {
   border-radius: 16px;
 }
 
-/* OCR / PDF sheet (ギャラリーの上に重ねる) */
-.ocr-modal {
+/* PDF sheet (ギャラリーの上に重ねる) */
+.pdf-modal {
   z-index: 90;
 }
 
-.ocr-body {
+.pdf-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 4px 18px 18px;
 }
 
-.ocr-status {
+.pdf-status {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.9);
 }
 
-.ocr-status.is-error {
+.pdf-status.is-error {
   color: #ff6961;
 }
 
-.ocr-progress {
+.pdf-progress {
   height: 6px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
   overflow: hidden;
 }
 
-.ocr-progress-bar {
+.pdf-progress-bar {
   width: 0%;
   height: 100%;
   border-radius: inherit;
@@ -2434,27 +2434,12 @@ body {
   transition: width 0.25s ease;
 }
 
-.ocr-text {
-  width: 100%;
-  min-height: 180px;
-  max-height: 38vh;
-  resize: vertical;
-  padding: 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #ffffff;
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.6;
-}
-
-.ocr-actions {
+.pdf-actions {
   display: flex;
   gap: 8px;
 }
 
-.ocr-actions > button {
+.pdf-actions > button {
   flex: 1;
 }
 
@@ -2669,56 +2654,13 @@ body {
   flex: 0 1 auto;
 }
 
-/* ── 文字認識の結果から拾った電話番号・URL・メール ── */
-.ocr-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.ocr-links[hidden] {
-  display: none;
-}
-
-.ocr-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--text-primary);
-  font-size: 14px;
-  text-decoration: none;
-}
-
-.ocr-link:active {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-.ocr-link-kind {
-  flex: none;
-  color: var(--accent-yellow);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.ocr-link-value {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ボタンの display 指定で hidden が効かなくならないように */
-.ocr-actions > [hidden],
+.pdf-actions > [hidden],
 .lightbox-header-actions > [hidden] {
   display: none;
 }
 
-/* 写真を見る画面：文字の機能をまとめたメニュー（下から出る） */
+/* 写真を見る画面：書類の機能をまとめたメニュー（下から出る） */
 .text-menu {
   position: absolute;
   inset: 0;

@@ -7,7 +7,6 @@ import {
   computeIspUniforms,
 } from './isp.js';
 import {
-  initDB,
   saveMediaItem,
   getStorageSummary,
   clearAllMedia,
@@ -32,9 +31,8 @@ import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
-import { OcrEngine, tidyOcrText } from './ocr.js';
+import { buildImagePdf, preparePdfImage } from './pdf.js';
 import { warpDocument } from './docscan.js';
-import { extractOcrActions } from './ocr-links.js';
 import { ScanEditor } from './scan-editor.js';
 import { NightDetector, NIGHT_FRAMES } from './night.js';
 
@@ -129,7 +127,6 @@ const DEFAULT_PREFS = {
   stillShutter: false, // 静止待ちシャッター（端末が止まった瞬間に撮影）
   bestShot: true, // ベストショット選択（直後の数コマから最もブレの少ない1枚）
   qrScan: true, // 写真モードで QR コードを読み取って表示する
-  ocrAccurate: false, // 文字認識の高精度モード（大きいモデル PP-OCRv6 medium を使う）
   temperature: 0,
   vibrance: 0,
   tone: 0,
@@ -286,11 +283,9 @@ class QuietCamApp {
       onQuickUpdate: (record, count) => this._updateGalleryThumbQuick(record, count),
       onToast: (msg) => this.showToast(msg),
       onExportItems: (items) => this._handleExportItems(items),
-      onOcrItems: (items) => this._openOcrForItems(items),
+      onPdfItems: (items) => this._openPdfForItems(items),
       onCorrectItem: (item) => this._correctLibraryItem(item),
-      onRegionOcrItem: (item) => this._readRegionOfItem(item),
     });
-    this.ocr = new OcrEngine({ model: this.prefs.ocrAccurate ? 'medium' : 'small' });
     this.scanEditor = new ScanEditor();
     this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
@@ -376,7 +371,6 @@ class QuietCamApp {
       settingStillShutter: $('setting-still-shutter'),
       stillShutterBtn: $('still-shutter-btn'),
       settingQrScan: $('setting-qr-scan'),
-      settingOcrAccurate: $('setting-ocr-accurate'),
       qrResult: $('qr-result'),
       qrResultBtn: $('qr-result-btn'),
       qrResultText: $('qr-result-text'),
@@ -390,14 +384,11 @@ class QuietCamApp {
       settingsVersion: $('settings-version'),
       settingsUpdateCheckBtn: $('settings-update-check-btn'),
       settingsUpdateStatus: $('settings-update-status'),
-      ocrModal: $('ocr-modal'),
-      ocrCloseBtn: $('ocr-close-btn'),
-      ocrStatus: $('ocr-status'),
-      ocrProgressBar: $('ocr-progress-bar'),
-      ocrText: $('ocr-text'),
-      ocrLinks: $('ocr-links'),
-      ocrPdfBtn: $('ocr-pdf-btn'),
-      ocrCopyBtn: $('ocr-copy-btn'),
+      pdfModal: $('pdf-modal'),
+      pdfCloseBtn: $('pdf-close-btn'),
+      pdfStatus: $('pdf-status'),
+      pdfProgressBar: $('pdf-progress-bar'),
+      pdfSaveBtn: $('pdf-save-btn'),
       settingsSensorInfo: $('settings-sensor-info'),
       settingMirror: $('setting-mirror-front'),
       settingGrid: $('setting-grid'),
@@ -436,7 +427,6 @@ class QuietCamApp {
   }
 
   async init() {
-    await initDB();
     this._registerServiceWorker();
     this._buildFilterStrip();
     this._buildZoomArcTicks();
@@ -467,7 +457,7 @@ class QuietCamApp {
 
     this._setupQrScanner();
     this._setupNightDetector();
-    this._setupOcr();
+    this._setupPdf();
     this._setupUpdateCheck();
 
     // Restore grid / level / still-shutter states
@@ -479,28 +469,24 @@ class QuietCamApp {
       this.level.setLevelEnabled(true, { fromUserGesture: false });
     }
 
-    await this.gallery.refresh();
     this._applyMode('photo');
     this._applyPreviewVisuals();
 
-    await this.launchCamera();
+    // カメラの起動は、ストレージの初期化やライブラリ一覧を待たない。
+    const cameraReady = this.launchCamera();
+    const galleryReady = this.gallery.refresh({ notify: false })
+      .then(() => {
+        // 読み込み中に撮った写真のサムネイルを、古い一覧の先頭で上書きしない。
+        if (!this._pendingSaveCount) this._updateGalleryThumb(this.gallery.allItems);
+      })
+      .catch((err) => console.warn('ライブラリの読み込みに失敗', err));
+    // 読み込み後に保存・削除・ライブラリ表示を行い、件数の更新順序を守る。
+    this._saveQueue = galleryReady;
+    await Promise.all([cameraReady, galleryReady]);
   }
 
   _registerServiceWorker() {
     if ('serviceWorker' in navigator) {
-      // 初めて開いたときは Service Worker がまだ付いておらず、文字認識を複数スレッドで動かせない
-      // （cross-origin isolated にならない）。Service Worker が付いたら1回だけ読み込み直す
-      if (!navigator.serviceWorker.controller && !self.crossOriginIsolated) {
-        navigator.serviceWorker.addEventListener('controllerchange', () => {
-          try {
-            if (sessionStorage.getItem('quietcam-isolation-reload')) return;
-            sessionStorage.setItem('quietcam-isolation-reload', '1');
-          } catch {
-            return; // 印を残せないときは、読み込み直しを繰り返さないよう何もしない
-          }
-          window.location.reload();
-        }, { once: true });
-      }
       const register = () => {
         // version.js の変更も確実に拾えるよう、HTTP キャッシュを使わずに更新を確かめる
         navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).catch(() => {
@@ -1173,11 +1159,6 @@ class QuietCamApp {
       if (!this.prefs.qrScan) this._hideQrResult();
     });
 
-    this.els.settingOcrAccurate?.addEventListener('change', (e) => {
-      this.prefs.ocrAccurate = e.target.checked;
-      savePrefs(this.prefs);
-      this.ocr?.setModel(this.prefs.ocrAccurate ? 'medium' : 'small');
-    });
 
     this.els.settingStillShutter?.addEventListener('change', (e) => {
       this._setStillShutter(e.target.checked);
@@ -1281,8 +1262,8 @@ class QuietCamApp {
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (this.els.ocrModal.classList.contains('is-open')) {
-          this._closeOcr();
+        if (this.els.pdfModal.classList.contains('is-open')) {
+          this._closePdf();
         } else if (this.gallery.isConfirmOpen()) {
           this.gallery.cancelConfirm();
         } else if (this.gallery.isOpen()) {
@@ -1300,7 +1281,7 @@ class QuietCamApp {
         (e.code === 'Space' || e.code === 'Enter') &&
         !this.gallery.isOpen() &&
         !this.els.settingsModal.classList.contains('is-open') &&
-        !this.els.ocrModal.classList.contains('is-open') &&
+        !this.els.pdfModal.classList.contains('is-open') &&
         document.activeElement?.tagName !== 'SELECT' &&
         document.activeElement?.tagName !== 'TEXTAREA' &&
         document.activeElement?.tagName !== 'INPUT'
@@ -2000,6 +1981,7 @@ class QuietCamApp {
         this.els.app.classList.remove('is-recording-active');
         if (record) {
           try {
+            await this._saveQueue;
             await saveMediaItem(record);
           } catch (err) {
             // アプリ内に保存できなくても動画を失わないよう、その場でダウンロードする
@@ -2081,16 +2063,6 @@ class QuietCamApp {
     this._syncNightUI();
     if (nextMode !== 'photo' && nextMode !== 'square') this._hideQrResult?.();
     this._syncDocSessionUI?.();
-    if (nextMode === 'document' && this.ocr) {
-      if (!this.ocr.isReady && !this._docHinted) {
-        this._docHinted = true;
-        this.showToast(
-          `書類モード：撮るとすぐ文字認識します（初回は認識データ 約${this.ocr.model === 'medium' ? 150 : 46}MB を読み込みます）`
-        );
-      }
-      // 先に読み込んでおき、撮ってすぐ認識を始められるようにする
-      this.ocr.warmUp().catch(() => {});
-    }
     if (this.els.stillShutterBtn) this.els.stillShutterBtn.hidden = nextMode === 'video';
 
     const aspectCfg = this._getCurrentAspectConfig();
@@ -2220,28 +2192,17 @@ class QuietCamApp {
     this._syncTrayButtons();
   }
 
-  // ---------- 文字認識・PDF ----------
+  // ---------- 画像PDF ----------
 
-  _setupOcr() {
-    this._ocrRunId = 0;
-    this._ocrPdfBlob = null;
-    this.ocr.onProgress((m) => this._onOcrProgress(m));
-    this.els.ocrCloseBtn.addEventListener('click', () => this._closeOcr());
-    this.els.ocrModal.addEventListener('click', (e) => {
-      if (e.target === this.els.ocrModal) this._closeOcr();
+  _setupPdf() {
+    this._pdfRunId = 0;
+    this._pdfBlob = null;
+    this.els.pdfCloseBtn.addEventListener('click', () => this._closePdf());
+    this.els.pdfModal.addEventListener('click', (e) => {
+      if (e.target === this.els.pdfModal) this._closePdf();
     });
-    this.els.ocrPdfBtn.addEventListener('click', () => this._exportOcrPdf());
-    this.els.ocrCopyBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(this.els.ocrText.value);
-        this.showToast('テキストをコピーしました');
-      } catch {
-        this.els.ocrText.removeAttribute('readonly');
-        this.els.ocrText.select();
-        this.showToast('コピーできませんでした。テキストを長押ししてコピーしてください');
-      }
-    });
-    this.els.docSessionBtn.addEventListener('click', () => this._openOcrForDocSession());
+    this.els.pdfSaveBtn.addEventListener('click', () => this._exportPdf());
+    this.els.docSessionBtn.addEventListener('click', () => this._openPdfForDocSession());
     this.els.docSessionClear.addEventListener('click', () => {
       this._docPages = [];
       this._syncDocSessionUI();
@@ -2251,7 +2212,7 @@ class QuietCamApp {
 
   /**
    * 書類モードで撮った写真の台形補正。四隅を確かめてもらい、補正した写真を別に保存して、
-   * それを PDF と文字認識に使う（元の写真はライブラリに残す）。
+   * それを PDF に使う（元の写真はライブラリに残す）。
    * 撮影の保存の流れは止めず、ページの順番だけ先に確保する。
    */
   _addDocPageWithCorrection(record) {
@@ -2267,7 +2228,7 @@ class QuietCamApp {
         this.showToast('台形補正できなかったので、元の写真を使います');
       }
       entry.id = chosen.id;
-      return this.ocr.recognizePage(chosen.blob);
+      return chosen.blob;
     })();
     entry.job.catch(() => {});
     this._docPages.push(entry);
@@ -2287,33 +2248,6 @@ class QuietCamApp {
       this.showToast('補正した写真を保存しました（元の写真も残っています）');
     } catch (err) {
       this.showToast(err?.message || '台形補正に失敗しました');
-    }
-  }
-
-  /** 写真の一部を四隅で囲んで、そこだけまっすぐに直して読む（文字だけ） */
-  async _readRegionOfItem(item) {
-    if (this.scanEditor.isOpen) return;
-    try {
-      const blob = item.blob || (await getMediaBlob(item.id));
-      if (!blob) throw new Error('写真を読み込めませんでした');
-      const picked = await this.scanEditor.open(blob, { purpose: 'region' });
-      if (!picked) return;
-      let canvas;
-      try {
-        canvas = warpDocument(picked.source, picked.corners, { maxEdge: 3000 });
-      } finally {
-        picked.source.close?.();
-      }
-      const regionBlob = await new Promise((resolve, reject) =>
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('範囲を切り出せませんでした'))), 'image/jpeg', 0.92)
-      );
-      canvas.width = 0;
-      canvas.height = 0;
-      const job = this.ocr.recognizePage(regionBlob);
-      job.catch(() => {});
-      this._runOcr([{ id: item.id, job }], { textOnly: true });
-    } catch (err) {
-      this.showToast(err?.message || '範囲の文字認識に失敗しました');
     }
   }
 
@@ -2368,149 +2302,68 @@ class QuietCamApp {
     if (show) this.els.docSessionText.textContent = `書類 ${n}ページ · PDFにする`;
   }
 
-  _openOcrForDocSession() {
+  _openPdfForDocSession() {
     if (!this._docPages.length) return;
     const pages = this._docPages.slice();
     this._docPages = [];
     this._syncDocSessionUI();
-    this._runOcr(pages.map((pg) => ({ id: pg.id, job: pg.job })));
+    this._runPdf(pages.map((pg) => ({ id: pg.id, job: pg.job })));
   }
 
-  _openOcrForItems(items) {
+  _openPdfForItems(items) {
     const photos = (items || []).filter((i) => i && i.type !== 'video');
     if (!photos.length) return;
-    this._runOcr(photos.map((item) => ({ id: item.id, title: item.filename })));
+    this._runPdf(photos.map((item) => ({ id: item.id, title: item.filename })));
   }
 
-  _setOcrStatus(text, { error = false, progress = null } = {}) {
-    this.els.ocrStatus.textContent = text;
-    this.els.ocrStatus.classList.toggle('is-error', error);
+  _setPdfStatus(text, { error = false, progress = null } = {}) {
+    this.els.pdfStatus.textContent = text;
+    this.els.pdfStatus.classList.toggle('is-error', error);
     if (progress != null) {
-      this.els.ocrProgressBar.style.width = `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`;
+      this.els.pdfProgressBar.style.width = `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%`;
     }
   }
 
-  _onOcrProgress(m) {
-    if (!this._ocrActive || !m) return;
-    if (m.status === 'loading') {
-      const pct = typeof m.progress === 'number' ? ` ${Math.round(m.progress * 100)}%` : '';
-      const mb = m.total ? `（初回のみ約${Math.round(m.total / 1e6)}MB）` : '';
-      this._setOcrStatus(`文字認識データを準備中…${pct}${mb}`);
-    } else if (m.status === 'recognizing' && typeof m.progress === 'number' && this._ocrPageInfo) {
-      const { index, total } = this._ocrPageInfo;
-      this._setOcrStatus(`ページ ${index + 1}/${total} を認識中…`, {
-        progress: (index + m.progress) / total,
-      });
-    }
-  }
-
-  async _runOcr(pages, { textOnly = false } = {}) {
-    const runId = ++this._ocrRunId;
-    this._ocrActive = true;
-    this._ocrPdfBlob = null;
-    this._ocrPageInfo = null;
-    this.els.ocrText.value = '';
-    this.els.ocrText.setAttribute('readonly', '');
-    this._renderOcrLinks('');
-    this.els.ocrPdfBtn.disabled = true;
-    this.els.ocrCopyBtn.disabled = true;
-    // 範囲を選んで読んだときは文字だけ（PDF は作らない）
-    this.els.ocrPdfBtn.hidden = textOnly;
-    this._setOcrStatus(this.ocr.isReady ? '認識を始めます…' : '文字認識データを準備中…', { progress: 0 });
-    this.els.ocrModal.classList.add('is-open');
-    this.els.ocrModal.setAttribute('aria-hidden', 'false');
-
-    const total = pages.length;
-    const texts = [];
-    const pdfPages = [];
+  async _runPdf(pages) {
+    const runId = ++this._pdfRunId;
+    this._pdfBlob = null;
+    this.els.pdfSaveBtn.disabled = true;
+    this._setPdfStatus('写真を準備中…', { progress: 0 });
+    this.els.pdfModal.classList.add('is-open');
+    this.els.pdfModal.setAttribute('aria-hidden', 'false');
     try {
-      for (let i = 0; i < total; i += 1) {
-        if (runId !== this._ocrRunId) return;
-        this._ocrPageInfo = { index: i, total };
-        this._setOcrStatus(`ページ ${i + 1}/${total} を認識中…`, { progress: i / total });
-        const page = pages[i];
-        let result;
-        if (page.job) {
-          result = await page.job;
-        } else {
-          const blob = await getMediaBlob(page.id);
-          if (!blob) throw new Error('写真を読み込めませんでした');
-          result = await this.ocr.recognizePage(blob);
-        }
-        texts.push(tidyOcrText(result.text));
-        pdfPages.push(result.page);
-        if (runId !== this._ocrRunId) return;
-        this.els.ocrText.value =
-          total > 1 ? texts.map((t, idx) => `── ${idx + 1}ページ ──\n${t}`).join('\n\n') : texts[0];
-        this._renderOcrLinks(texts.join('\n'));
+      const pdfPages = [];
+      for (const [index, page] of pages.entries()) {
+        if (runId !== this._pdfRunId) return;
+        this._setPdfStatus(`ページ ${index + 1}/${pages.length} を準備中…`, { progress: index / pages.length });
+        const blob = page.job ? await page.job : await getMediaBlob(page.id);
+        if (runId !== this._pdfRunId) return;
+        if (!blob) throw new Error('写真を読み込めませんでした');
+        pdfPages.push(await preparePdfImage(blob));
       }
-      const chars = texts.join('').replace(/\s/g, '').length;
-      // テキストのコピーは、PDFの作成や部品の読み込みを待たずに使える。
-      this.els.ocrCopyBtn.disabled = chars === 0;
-      if (textOnly) {
-        this._setOcrStatus(chars > 0 ? `完了：${chars}文字を認識しました` : '完了：文字は見つかりませんでした', { progress: 1 });
-        return;
-      }
-      this._setOcrStatus('PDF を作成中…', { progress: 1 });
-      const merged = await this.ocr.buildPdf(pdfPages, { title: 'QuietCam' });
-      if (runId !== this._ocrRunId) return;
-      this._ocrPdfBlob = new Blob([merged], { type: 'application/pdf' });
-      this._ocrPdfName = makeTimestampFilename('pdf');
-      this._setOcrStatus(
-        chars > 0
-          ? `完了：${total}ページ・${chars}文字を認識しました`
-          : `完了：${total}ページ（文字は見つかりませんでした。PDF は作成できます）`,
-        { progress: 1 }
-      );
-      this.els.ocrPdfBtn.disabled = false;
+      if (runId !== this._pdfRunId) return;
+      this._pdfBlob = buildImagePdf(pdfPages);
+      this._pdfName = makeTimestampFilename('pdf');
+      this._setPdfStatus(`完了：${pages.length}ページの画像PDFを作成しました`, { progress: 1 });
+      this.els.pdfSaveBtn.disabled = false;
     } catch (err) {
-      if (runId !== this._ocrRunId) return;
-      this._setOcrStatus(err?.message || '文字認識に失敗しました', { error: true });
-    } finally {
-      if (runId === this._ocrRunId) this._ocrActive = false;
+      if (runId !== this._pdfRunId) return;
+      this._setPdfStatus(err?.message || 'PDF を作れませんでした', { error: true });
     }
   }
 
-  /** 認識した文字の中の電話番号・URL・メールアドレスを、タップで使えるボタンにする */
-  _renderOcrLinks(text) {
-    const box = this.els.ocrLinks;
-    if (!box) return;
-    const items = extractOcrActions(text);
-    const labels = { tel: '電話', url: '開く', mail: 'メール' };
-    box.replaceChildren(
-      ...items.map((item) => {
-        const a = document.createElement('a');
-        a.className = `ocr-link is-${item.type}`;
-        a.href = item.href;
-        if (item.type === 'url') {
-          a.target = '_blank';
-          a.rel = 'noopener noreferrer';
-        }
-        const kind = document.createElement('span');
-        kind.className = 'ocr-link-kind';
-        kind.textContent = labels[item.type];
-        const value = document.createElement('span');
-        value.className = 'ocr-link-value';
-        value.textContent = item.label;
-        a.append(kind, value);
-        return a;
-      })
-    );
-    box.hidden = items.length === 0;
+  _closePdf() {
+    // 今の画像の準備が終わっても、閉じた画面には結果を反映しない。
+    this._pdfRunId += 1;
+    this._pdfBlob = null;
+    this.els.pdfModal.classList.remove('is-open');
+    this.els.pdfModal.setAttribute('aria-hidden', 'true');
   }
 
-  _closeOcr() {
-    // 実行中なら以降のページは処理しない（今のページの認識は裏で終わる）
-    this._ocrRunId += 1;
-    this._ocrActive = false;
-    this.els.ocrModal.classList.remove('is-open');
-    this.els.ocrModal.setAttribute('aria-hidden', 'true');
-  }
-
-  async _exportOcrPdf() {
-    const blob = this._ocrPdfBlob;
+  async _exportPdf() {
+    const blob = this._pdfBlob;
     if (!blob) return;
-    const name = this._ocrPdfName || makeTimestampFilename('pdf');
+    const name = this._pdfName || makeTimestampFilename('pdf');
     const file = new File([blob], name, { type: 'application/pdf' });
     if (navigator.canShare?.({ files: [file] }) && typeof navigator.share === 'function') {
       try {
@@ -2538,7 +2391,7 @@ class QuietCamApp {
         !this.isCapturing &&
         !this.gallery.isOpen() &&
         !this.els.settingsModal.classList.contains('is-open') &&
-        !this.els.ocrModal.classList.contains('is-open'),
+        !this.els.pdfModal.classList.contains('is-open'),
       onResult: (text) => this._showQrResult(text),
     });
     this.qrScanner.start();
@@ -2836,7 +2689,6 @@ class QuietCamApp {
     this.els.settingNightAuto.checked = Boolean(this.prefs.nightAuto);
     if (this.els.settingBestShot) this.els.settingBestShot.checked = Boolean(this.prefs.bestShot);
     if (this.els.settingQrScan) this.els.settingQrScan.checked = Boolean(this.prefs.qrScan);
-    if (this.els.settingOcrAccurate) this.els.settingOcrAccurate.checked = Boolean(this.prefs.ocrAccurate);
     this._syncStillShutterUI();
     this.els.settingMirror.checked = Boolean(this.prefs.mirrorFront);
     this.els.settingGrid.checked = Boolean(this.prefs.gridEnabled);
