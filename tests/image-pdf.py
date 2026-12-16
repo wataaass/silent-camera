@@ -90,10 +90,13 @@ with sync_playwright() as playwright:
     page.locator('[data-id="red"]').click()
     page.locator("#lightbox-text-btn").click()
     assert page.locator("#lightbox-region-btn").count() == 0
+    # The first use has not imported the PDF module yet; the installed shell must supply it offline.
+    ctx.set_offline(True)
     page.locator("#lightbox-pdf-btn").click()
     with page.expect_download() as downloaded:
         page.locator("#pdf-save-btn").click()
     check_pdf(downloaded.value.path().read_bytes(),[(120,240,(214,28,43))])
+    ctx.set_offline(False)
     page.locator("#pdf-close-btn").click()
     page.locator("#lightbox-back-btn").click()
 
@@ -122,13 +125,15 @@ with sync_playwright() as playwright:
     check_pdf(offline.value.path().read_bytes(),[(120,240,(214,28,43))])
     ctx.set_offline(False)
 
-    # Photograph correction remains reachable in the single-item document menu.
+    # First use of correction must also work offline from the installed shell.
+    ctx.set_offline(True)
     page.locator("#pdf-close-btn").click()
     page.locator("#lightbox-text-btn").click()
     page.locator("#lightbox-scan-btn").click()
     page.locator("#scan-full-btn").click()
     page.locator("#scan-apply-btn").click()
     page.wait_for_function("document.getElementById('toast-banner').textContent.includes('補正した写真を保存')")
+    ctx.set_offline(False)
     page.locator("#lightbox-back-btn").click()
     page.locator("#gallery-close-btn").click()
 
@@ -155,5 +160,39 @@ with sync_playwright() as playwright:
     assert not errors, errors
     assert not any(re.search(r"ocr|onnx|paddle|pdf-lib", request, re.I) for request in reqs), reqs
     print("Single download, multi-page share, offline PDF, document capture, correction, QR, cache migration and update check passed. No OCR or PDF CDN requests.")
+    failed = browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+    page = failed.new_page()
+    page.set_default_timeout(8000)
+    failures = []
+    def unavailable(route):
+        failures.append(route.request.url.rsplit("/", 1)[-1])
+        route.abort()
+    page.route("**/js/pdf.js", unavailable)
+    page.route("**/js/scan-editor.js", unavailable)
+    page.goto(url)
+    page.wait_for_function("window.__quietCam?.camera.getStream()?.active")
+    assert not failures, failures
+    page.evaluate("""async()=>{
+      const c=Object.assign(document.createElement('canvas'),{width:120,height:90});
+      const x=c.getContext('2d');x.fillStyle='#eee';x.fillRect(0,0,120,90);
+      const blob=await new Promise(r=>c.toBlob(r,'image/png'));
+      const {saveMediaItem}=await import('/js/storage.js');
+      await saveMediaItem({id:'paper',blob,thumbBlob:blob,type:'photo',filename:'paper.png',width:120,height:90,mimeType:blob.type,createdAt:1,size:blob.size});
+    }""")
+    for sel in ["#gallery-thumb-btn",'[data-id="paper"]',"#lightbox-text-btn","#lightbox-pdf-btn"]:
+        page.locator(sel).click()
+    page.wait_for_function("document.querySelector('#pdf-status').textContent.includes('PDF機能を読み込めませんでした')")
+    assert page.locator("#pdf-save-btn").is_disabled()
+    page.locator("#pdf-close-btn").click()
+    page.locator("#lightbox-text-btn").click()
+    page.locator("#lightbox-scan-btn").click()
+    page.wait_for_function("document.querySelector('#toast-banner').textContent.includes('台形補正を読み込めませんでした')")
+    assert failures == ['pdf.js','scan-editor.js'], failures
+    assert page.evaluate("!__quietCam._scanEditorLoad && !__quietCam._correctingLibraryItem")
+    assert page.locator("#scan-editor").get_attribute("aria-hidden")=="true"
+    page.locator("#lightbox-back-btn").click()
+    page.locator("#gallery-close-btn").click()
+    assert page.evaluate("__quietCam.camera.getStream()?.active"), "Camera must remain usable after a failed document tool import"
+    print("Deferred tools leave the camera unaffected and show clean errors if either module cannot load.")
     browser.close()
 server.shutdown()

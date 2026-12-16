@@ -32,10 +32,15 @@ import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
-import { buildImagePdf, preparePdfImage } from './pdf.js';
-import { warpDocument } from './docscan.js';
-import { ScanEditor } from './scan-editor.js';
 import { NightDetector, NIGHT_FRAMES } from './night.js';
+
+async function loadDocumentTool(load, name) {
+  try {
+    return await load();
+  } catch (cause) {
+    throw new Error(`${name}を読み込めませんでした。アプリを開き直してお試しください。`, { cause });
+  }
+}
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -287,7 +292,6 @@ class QuietCamApp {
       onPdfItems: (items) => this._openPdfForItems(items),
       onCorrectItem: (item) => this._correctLibraryItem(item),
     });
-    this.scanEditor = new ScanEditor();
     this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
 
@@ -2202,6 +2206,21 @@ class QuietCamApp {
     });
   }
 
+  _loadScanEditor() {
+    if (!this._scanEditorLoad) {
+      this._scanEditorLoad = loadDocumentTool(() => import('./scan-editor.js'), '台形補正')
+        .then(({ ScanEditor }) => {
+          this.scanEditor = new ScanEditor();
+          return this.scanEditor;
+        })
+        .catch((err) => {
+          this._scanEditorLoad = null;
+          throw err;
+        });
+    }
+    return this._scanEditorLoad;
+  }
+
   /**
    * 書類モードで撮った写真の台形補正。四隅を確かめてもらい、補正した写真を別に保存して、
    * それを PDF に使う（元の写真はライブラリに残す）。
@@ -2213,7 +2232,8 @@ class QuietCamApp {
     entry.job = (async () => {
       let chosen = record;
       try {
-        const picked = await this.scanEditor.open(record.blob);
+        const editor = await this._loadScanEditor();
+        const picked = await editor.open(record.blob);
         if (picked) chosen = await this._saveCorrectedCopy(record, picked);
       } catch (err) {
         console.warn('台形補正に失敗', err);
@@ -2229,23 +2249,29 @@ class QuietCamApp {
 
   /** ライブラリの写真を台形補正して、別の写真として保存する */
   async _correctLibraryItem(item) {
-    if (this.scanEditor.isOpen) return;
+    if (this._correctingLibraryItem || this.scanEditor?.isOpen) return;
+    this._correctingLibraryItem = true;
     try {
       const blob = item.blob || (await getMediaBlob(item.id));
       if (!blob) throw new Error('写真を読み込めませんでした');
-      const picked = await this.scanEditor.open(blob);
+      const editor = await this._loadScanEditor();
+      if (editor.isOpen) return;
+      const picked = await editor.open(blob);
       if (!picked) return;
       const saved = await this._saveCorrectedCopy(item, picked);
       await this.gallery.showItemById(saved.id);
       this.showToast('補正した写真を保存しました（元の写真も残っています）');
     } catch (err) {
       this.showToast(err?.message || '台形補正に失敗しました');
+    } finally {
+      this._correctingLibraryItem = false;
     }
   }
 
   async _saveCorrectedCopy(original, { corners, source }) {
     let canvas;
     try {
+      const { warpDocument } = await loadDocumentTool(() => import('./docscan.js'), '台形補正');
       canvas = warpDocument(source, corners, { maxEdge: 3000 });
     } finally {
       source.close?.();
@@ -2324,6 +2350,7 @@ class QuietCamApp {
     this.els.pdfModal.classList.add('is-open');
     this.els.pdfModal.setAttribute('aria-hidden', 'false');
     try {
+      const { buildImagePdf, preparePdfImage } = await loadDocumentTool(() => import('./pdf.js'), 'PDF機能');
       const pdfPages = [];
       for (const [index, page] of pages.entries()) {
         if (runId !== this._pdfRunId) return;
