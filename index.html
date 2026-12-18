@@ -13,6 +13,16 @@
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
   <link rel="modulepreload" href="./js/main.js" />
+  <link rel="modulepreload" href="./js/camera.js" />
+  <link rel="modulepreload" href="./js/capture.js" />
+  <link rel="modulepreload" href="./js/storage.js" />
+  <link rel="modulepreload" href="./js/isp.js" />
+  <link rel="modulepreload" href="./js/filters.js" />
+  <link rel="modulepreload" href="./js/gallery.js" />
+  <link rel="modulepreload" href="./js/level.js" />
+  <link rel="modulepreload" href="./js/stabilizer.js" />
+  <link rel="modulepreload" href="./js/qr.js" />
+  <link rel="modulepreload" href="./js/night.js" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -628,6 +638,83 @@
     </div>
   </div>
 
+  <script>
+    (function () {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+      var preset = 'max';
+      try {
+        var raw = localStorage.getItem('quietcam_prefs_v1');
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.resolutionPreset === 'string') {
+            preset = parsed.resolutionPreset;
+          }
+        }
+      } catch (e) {}
+      var map = {
+        max: { width: 2560, height: 1920, frameRate: 30 },
+        hd: { width: 1920, height: 1440, frameRate: 30 },
+        ultra: { width: 4032, height: 3024, frameRate: 30 },
+        std: { width: 1280, height: 960, frameRate: 30 },
+      };
+      var cfg = map[preset] || map.max;
+      var stopStream = function (s) {
+        if (!s) return;
+        try {
+          s.getTracks().forEach(function (t) {
+            try {
+              t.stop();
+            } catch (e) {}
+          });
+        } catch (e) {}
+      };
+      var entry = {
+        facingMode: 'environment',
+        resolutionPreset: preset,
+        stream: null,
+        error: null,
+        done: false,
+        consumed: false,
+        promise: null,
+      };
+      entry.promise = navigator.mediaDevices
+        .getUserMedia({
+          video: {
+            width: { ideal: cfg.width },
+            height: { ideal: cfg.height },
+            frameRate: { ideal: cfg.frameRate },
+            facingMode: { ideal: 'environment' },
+          },
+          audio: false,
+        })
+        .then(function (stream) {
+          entry.done = true;
+          if (entry.consumed === 'abandoned') {
+            stopStream(stream);
+            return null;
+          }
+          entry.stream = stream;
+          return stream;
+        })
+        .catch(function (err) {
+          entry.done = true;
+          entry.error = err;
+          return null;
+        });
+      window.__quietCamEarlyCamera = entry;
+      window.addEventListener(
+        'pagehide',
+        function () {
+          if (!entry.consumed) {
+            entry.consumed = 'abandoned';
+            stopStream(entry.stream);
+            entry.stream = null;
+          }
+        },
+        { once: true }
+      );
+    })();
+  </script>
   <script src="./js/version.js"></script>
   <script type="module" src="./js/main.js"></script>
 </body>

@@ -92,6 +92,41 @@ export async function countMediaItems() {
   });
 }
 
+export async function getLatestMediaSummary() {
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    let count = 0;
+    let latest = null;
+
+    const countReq = store.count();
+    countReq.onsuccess = () => {
+      count = countReq.result || 0;
+    };
+
+    try {
+      const idx = store.index('createdAt');
+      const cursorReq = idx.openCursor(null, 'prev');
+      cursorReq.onsuccess = () => {
+        const val = cursorReq.result?.value || null;
+        if (val && 'blob' in val) {
+          const { blob: _legacyBlob, ...meta } = val;
+          latest = meta;
+        } else {
+          latest = val;
+        }
+      };
+    } catch {
+      // Fall back gracefully if createdAt index is missing
+    }
+
+    tx.oncomplete = () => resolve({ count, latest });
+    tx.onerror = () => reject(txFailure(tx));
+    tx.onabort = () => reject(txFailure(tx));
+  });
+}
+
 export async function getMediaBlob(id) {
   if (!id) return null;
   const db = await initDB();

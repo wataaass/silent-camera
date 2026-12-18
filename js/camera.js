@@ -32,10 +32,15 @@ export class CameraController {
 
     this._afReturnTimer = null;
     this._onTrackEnded = null;
+    this._onCamerasReady = null;
   }
 
   setOnTrackEnded(cb) {
     this._onTrackEnded = typeof cb === 'function' ? cb : null;
+  }
+
+  setOnCamerasReady(cb) {
+    this._onCamerasReady = typeof cb === 'function' ? cb : null;
   }
 
   isStreamHealthy() {
@@ -113,6 +118,58 @@ export class CameraController {
     }
   }
 
+  async _consumeEarlyCamera({ facingMode, resolutionPreset, deviceId }) {
+    if (typeof window === 'undefined') return { stream: null, error: null };
+    const early = window.__quietCamEarlyCamera;
+    window.__quietCamEarlyCamera = null;
+    if (!early) return { stream: null, error: null };
+
+    const stopStream = (s) => {
+      if (!s) return;
+      try {
+        s.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+      } catch {
+        // ignore
+      }
+    };
+
+    const matches =
+      !deviceId &&
+      early.facingMode === facingMode &&
+      early.resolutionPreset === resolutionPreset;
+
+    if (!matches) {
+      early.consumed = 'abandoned';
+      if (early.stream) {
+        stopStream(early.stream);
+        early.stream = null;
+      }
+      return { stream: null, error: null };
+    }
+
+    early.consumed = true;
+    if (!early.done && early.promise) {
+      try {
+        await early.promise;
+      } catch {
+        // ignore; error captured on entry
+      }
+    }
+
+    if (early.stream) {
+      const stream = early.stream;
+      early.stream = null;
+      return { stream, error: null };
+    }
+    return { stream: null, error: early.error || null };
+  }
+
   async startCamera({ facingMode, resolutionPreset, deviceId } = {}) {
     if (facingMode) this.facingMode = facingMode;
     if (resolutionPreset) this.resolutionPreset = resolutionPreset;
@@ -128,61 +185,89 @@ export class CameraController {
 
     const preset = RESOLUTION_PRESETS[this.resolutionPreset] || RESOLUTION_PRESETS.max;
 
-    const videoConstraints = {
-      width: { ideal: preset.width },
-      height: { ideal: preset.height },
-      frameRate: { ideal: preset.frameRate, min: 24 },
-      resizeMode: 'none',
-    };
+    let stream = null;
+    const early = await this._consumeEarlyCamera({
+      facingMode: this.facingMode,
+      resolutionPreset: this.resolutionPreset,
+      deviceId: this.preferredDeviceId,
+    });
 
-    if (this.preferredDeviceId && this.facingMode === 'environment') {
-      videoConstraints.deviceId = { exact: this.preferredDeviceId };
-    } else {
-      videoConstraints.facingMode = { ideal: this.facingMode };
+    if (early.stream) {
+      const earlyTrack = early.stream.getVideoTracks?.()[0];
+      if (early.stream.active && earlyTrack && earlyTrack.readyState === 'live') {
+        stream = early.stream;
+      } else {
+        early.stream.getTracks?.().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+      }
     }
 
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraints,
-        audio: false,
-      });
-    } catch (firstErr) {
-      // Graceful fallback without deviceId, resizeMode, or min frameRate if browser rejects constraints
+    if (!stream && early.error) {
+      const errName = early.error.name || '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        throw early.error;
+      }
+    }
+
+    if (!stream) {
+      const videoConstraints = {
+        width: { ideal: preset.width },
+        height: { ideal: preset.height },
+        frameRate: { ideal: preset.frameRate },
+      };
+
+      if (this.preferredDeviceId && this.facingMode === 'environment') {
+        videoConstraints.deviceId = { exact: this.preferredDeviceId };
+      } else {
+        videoConstraints.facingMode = { ideal: this.facingMode };
+      }
+
       try {
-        const fallbackVideo = {
-          width: { ideal: preset.width },
-          height: { ideal: preset.height },
-          frameRate: { ideal: preset.frameRate },
-          facingMode: { ideal: this.facingMode },
-        };
-        if (this.preferredDeviceId) {
-          this.preferredDeviceId = '';
-        }
         stream = await navigator.mediaDevices.getUserMedia({
-          video: fallbackVideo,
+          video: videoConstraints,
           audio: false,
         });
-      } catch {
-        if (this.preferredDeviceId) {
-          this.preferredDeviceId = '';
-        }
+      } catch (firstErr) {
         try {
+          const fallbackVideo = {
+            width: { ideal: preset.width },
+            height: { ideal: preset.height },
+            frameRate: { ideal: preset.frameRate },
+            facingMode: { ideal: this.facingMode },
+          };
+          if (this.preferredDeviceId) {
+            this.preferredDeviceId = '';
+          }
           stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: this.facingMode } },
+            video: fallbackVideo,
             audio: false,
           });
         } catch {
-          throw firstErr;
+          if (this.preferredDeviceId) {
+            this.preferredDeviceId = '';
+          }
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: this.facingMode } },
+              audio: false,
+            });
+          } catch {
+            throw firstErr;
+          }
         }
       }
     }
 
     this.stream = stream;
     this.track = stream.getVideoTracks()[0] || null;
+    const boundTrack = this.track;
 
-    if (this.track) {
-      const boundTrack = this.track;
+    if (boundTrack) {
       boundTrack.addEventListener(
         'ended',
         () => {
@@ -201,11 +286,12 @@ export class CameraController {
 
     await this._waitForVideoReady();
 
-    if (this.track) {
-      await this._probeAndUpgradeTrack();
+    if (boundTrack && this.track === boundTrack) {
+      this._readTrackCapabilitiesSync();
+      this._applyTrackOptimizationsAsync(boundTrack).catch(() => {});
     }
 
-    await this._refreshAvailableCameras();
+    this._refreshAvailableCameras().catch(() => {});
     const clampedInitialZoom = Math.max(this.minZoom, Math.min(8.0, this.zoom));
     await this.setZoom(clampedInitialZoom);
 
@@ -219,21 +305,27 @@ export class CameraController {
   }
 
   async _waitForVideoReady() {
+    const playPromise = this.videoEl.play().catch(() => {});
     if (this.videoEl.readyState < 1) {
       await new Promise((resolve) => {
-        const onReady = () => {
-          this.videoEl.removeEventListener('loadedmetadata', onReady);
+        let settled = false;
+        let timerId = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (timerId) clearTimeout(timerId);
+          this.videoEl.removeEventListener('loadedmetadata', finish);
+          this.videoEl.removeEventListener('loadeddata', finish);
+          this.videoEl.removeEventListener('playing', finish);
           resolve();
         };
-        this.videoEl.addEventListener('loadedmetadata', onReady, { once: true });
-        setTimeout(resolve, 2500);
+        this.videoEl.addEventListener('loadedmetadata', finish, { once: true });
+        this.videoEl.addEventListener('loadeddata', finish, { once: true });
+        this.videoEl.addEventListener('playing', finish, { once: true });
+        timerId = setTimeout(finish, 2500);
       });
     }
-    try {
-      await this.videoEl.play();
-    } catch {
-      // Autoplay might settle cleanly on user interaction
-    }
+    await playPromise;
   }
 
   async _waitForResizeSettle(prevW, prevH) {
@@ -251,7 +343,8 @@ export class CameraController {
     });
   }
 
-  async _probeAndUpgradeTrack() {
+  _readTrackCapabilitiesSync() {
+    if (!this.track) return;
     try {
       this.capabilities = typeof this.track.getCapabilities === 'function' ? this.track.getCapabilities() : {};
     } catch {
@@ -263,6 +356,43 @@ export class CameraController {
     } catch {
       this.settings = {};
     }
+
+    if (this.capabilities.zoom && typeof this.capabilities.zoom.max === 'number') {
+      const min = this.capabilities.zoom.min ?? 1;
+      const max = this.capabilities.zoom.max;
+      if (max > min) {
+        this.hardwareZoomRange = {
+          min,
+          max,
+          step: this.capabilities.zoom.step || 0.1,
+        };
+        this.minZoom = Math.min(1.0, Math.max(0.5, min));
+      } else {
+        this.hardwareZoomRange = null;
+        this.minZoom = 1.0;
+      }
+    } else {
+      this.hardwareZoomRange = null;
+      this.minZoom = 1.0;
+    }
+
+    this.hardwareZoom = typeof this.settings.zoom === 'number' ? this.settings.zoom : 1.0;
+
+    if (this.capabilities.exposureCompensation && typeof this.capabilities.exposureCompensation.max === 'number') {
+      this.exposureRange = {
+        min: this.capabilities.exposureCompensation.min ?? -2,
+        max: this.capabilities.exposureCompensation.max ?? 2,
+        step: this.capabilities.exposureCompensation.step || 0.25,
+      };
+    } else {
+      this.exposureRange = null;
+    }
+
+    this.torchSupported = Boolean(this.capabilities.torch);
+  }
+
+  async _applyTrackOptimizationsAsync(boundTrack) {
+    if (!boundTrack || this.track !== boundTrack || boundTrack.readyState !== 'live') return;
 
     const supportsNoResize =
       Array.isArray(this.capabilities.resizeMode) && this.capabilities.resizeMode.includes('none');
@@ -290,18 +420,23 @@ export class CameraController {
           upgradeConstraints.resizeMode = 'none';
         }
         try {
-          await this.track.applyConstraints(upgradeConstraints);
+          await boundTrack.applyConstraints(upgradeConstraints);
+          if (this.track !== boundTrack) return;
           await this._waitForResizeSettle(curW, curH);
-          this.settings = this.track.getSettings?.() || this.settings;
+          if (this.track !== boundTrack) return;
+          this.settings = boundTrack.getSettings?.() || this.settings;
         } catch {
+          if (this.track !== boundTrack) return;
           if (targetW !== capMaxW || targetH !== capMaxH) {
             try {
-              await this.track.applyConstraints({
+              await boundTrack.applyConstraints({
                 width: { ideal: capMaxW },
                 height: { ideal: capMaxH },
               });
+              if (this.track !== boundTrack) return;
               await this._waitForResizeSettle(curW, curH);
-              this.settings = this.track.getSettings?.() || this.settings;
+              if (this.track !== boundTrack) return;
+              this.settings = boundTrack.getSettings?.() || this.settings;
             } catch {
               // Keep current active stream
             }
@@ -310,7 +445,9 @@ export class CameraController {
       }
     }
 
-    // Batch continuous AF / AE / AWB into a single applyConstraints call
+    if (this.track !== boundTrack || boundTrack.readyState !== 'live') return;
+
+    // Batch continuous AF / AE / AWB and resizeMode='none' into a single applyConstraints call
     const combinedAdvanced = {};
     if (Array.isArray(this.capabilities.focusMode) && this.capabilities.focusMode.includes('continuous')) {
       combinedAdvanced.focusMode = 'continuous';
@@ -334,11 +471,12 @@ export class CameraController {
     }
     if (Object.keys(batchConstraints).length > 0) {
       try {
-        await this.track.applyConstraints(batchConstraints);
+        await boundTrack.applyConstraints(batchConstraints);
       } catch {
+        if (this.track !== boundTrack) return;
         if (batchConstraints.advanced) {
           try {
-            await this.track.applyConstraints({ advanced: [combinedAdvanced] });
+            await boundTrack.applyConstraints({ advanced: [combinedAdvanced] });
           } catch {
             // Ignore unsupported ISP hints
           }
@@ -346,36 +484,12 @@ export class CameraController {
       }
     }
 
+    if (this.track !== boundTrack) return;
     try {
-      this.settings = this.track.getSettings?.() || this.settings;
+      this.settings = boundTrack.getSettings?.() || this.settings;
     } catch {
       // keep previous settings
     }
-
-    if (this.capabilities.zoom && typeof this.capabilities.zoom.max === 'number') {
-      const min = this.capabilities.zoom.min ?? 1;
-      const max = this.capabilities.zoom.max;
-      if (max > min) {
-        this.hardwareZoomRange = {
-          min,
-          max,
-          step: this.capabilities.zoom.step || 0.1,
-        };
-        this.minZoom = Math.min(1.0, Math.max(0.5, min));
-      }
-    } else {
-      this.minZoom = 1.0;
-    }
-
-    if (this.capabilities.exposureCompensation && typeof this.capabilities.exposureCompensation.max === 'number') {
-      this.exposureRange = {
-        min: this.capabilities.exposureCompensation.min ?? -2,
-        max: this.capabilities.exposureCompensation.max ?? 2,
-        step: this.capabilities.exposureCompensation.step || 0.25,
-      };
-    }
-
-    this.torchSupported = Boolean(this.capabilities.torch);
   }
 
   async _refreshAvailableCameras() {
@@ -385,6 +499,7 @@ export class CameraController {
       const videos = devices.filter((d) => d.kind === 'videoinput');
       const rear = videos.filter((d) => !/front|user|前面|イン/i.test(d.label || ''));
       this.rearCameras = rear.length ? rear : videos;
+      this._onCamerasReady?.(this.rearCameras);
     } catch {
       this.rearCameras = [];
     }
@@ -400,8 +515,15 @@ export class CameraController {
         this.hardwareZoomRange.min,
         Math.min(this.hardwareZoomRange.max, clamped)
       );
+      const currentHw = typeof this.settings?.zoom === 'number' ? this.settings.zoom : this.hardwareZoom;
+      if (Math.abs(hwTarget - currentHw) < 0.02) {
+        this.hardwareZoom = hwTarget;
+        this.digitalZoom = Math.max(1.0, clamped / Math.max(0.1, hwTarget));
+        return { zoom: this.zoom, digitalZoom: this.digitalZoom, hardwareZoom: this.hardwareZoom };
+      }
       try {
         await this.track.applyConstraints({ advanced: [{ zoom: hwTarget }] });
+        if (this.settings) this.settings.zoom = hwTarget;
         this.hardwareZoom = hwTarget;
         this.digitalZoom = Math.max(1.0, clamped / Math.max(0.1, hwTarget));
         return { zoom: this.zoom, digitalZoom: this.digitalZoom, hardwareZoom: this.hardwareZoom };

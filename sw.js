@@ -72,29 +72,8 @@ self.addEventListener('fetch', (event) => {
 
   async function respond() {
     return caches.open(CACHE_NAME).then(async (cache) => {
-      if (isMutableAsset) {
-        try {
-          const fresh = await fetch(request);
-          if (fresh && fresh.ok && fresh.type === 'basic') {
-            cache.put(cacheKey, fresh.clone());
-          }
-          return fresh;
-        } catch {
-          const cached = await cache.match(cacheKey, { ignoreSearch: request.mode === 'navigate' });
-          if (cached) return cached;
-          if (request.mode === 'navigate') {
-            const fallback = await cache.match('./index.html');
-            if (fallback) return fallback;
-          }
-          return new Response('Offline', {
-            status: 503,
-            statusText: 'Service Unavailable',
-            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-          });
-        }
-      }
-
-      const cached = await cache.match(cacheKey);
+      const matchOpts = isMutableAsset && request.mode === 'navigate' ? { ignoreSearch: true } : undefined;
+      const cached = await cache.match(cacheKey, matchOpts);
       const networkPromise = fetch(request)
         .then((response) => {
           if (response && response.ok && response.type === 'basic') {
@@ -111,6 +90,11 @@ self.addEventListener('fetch', (event) => {
 
       const fresh = await networkPromise;
       if (fresh) return fresh;
+
+      if (request.mode === 'navigate') {
+        const fallback = await cache.match('./index.html');
+        if (fallback) return fallback;
+      }
 
       return new Response('Offline', {
         status: 503,

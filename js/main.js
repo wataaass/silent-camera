@@ -8,6 +8,7 @@ import {
 } from './isp.js';
 import {
   saveMediaItem,
+  getLatestMediaSummary,
   getStorageSummary,
   clearAllMedia,
   deleteMediaItems,
@@ -31,10 +32,15 @@ import { LevelController } from './level.js';
 import { GalleryController } from './gallery.js';
 import { MotionGate } from './stabilizer.js';
 import { QrScanner, toSafeHttpUrl } from './qr.js';
-import { buildImagePdf, preparePdfImage } from './pdf.js';
-import { warpDocument } from './docscan.js';
-import { ScanEditor } from './scan-editor.js';
 import { NightDetector, NIGHT_FRAMES } from './night.js';
+
+async function loadDocumentTool(load, name) {
+  try {
+    return await load();
+  } catch (cause) {
+    throw new Error(`${name}を読み込めませんでした。アプリを開き直してお試しください。`, { cause });
+  }
+}
 
 const PREFS_KEY = 'quietcam_prefs_v1';
 const ZOOM_MAX = 8.0;
@@ -253,20 +259,20 @@ class QuietCamApp {
     this._saveQueue = Promise.resolve();
     this._pendingSaveCount = 0;
     this._pausedByBackground = false;
+    this._isLaunchingCamera = false;
     this._isResumingCamera = false;
     this._wakeLock = null;
+    this._bgStopTimer = null;
+    this._filterStripBuilt = false;
+    this._lastThumbId = null;
     this._optimisticMediaCount = 0;
 
     this._cacheElements();
     this.camera = new CameraController(this.els.video);
     this.recorder = new VideoRecorderController();
     this.sceneAnalyzer = new SceneAnalyzer();
-    this.previewRenderer = new WebGLIspRenderer(this.els.previewCanvas, {
-      preserveDrawingBuffer: false,
-    });
-    this.captureRenderer = new WebGLIspRenderer(null, {
-      preserveDrawingBuffer: true,
-    });
+    this.previewRenderer = null;
+    this.captureRenderer = null;
     this.level = new LevelController({
       gridOverlayEl: this.els.gridOverlay,
       horizonOverlayEl: this.els.horizonOverlay,
@@ -286,7 +292,9 @@ class QuietCamApp {
       onPdfItems: (items) => this._openPdfForItems(items),
       onCorrectItem: (item) => this._correctLibraryItem(item),
     });
-    this.scanEditor = new ScanEditor();
+    this.scanEditor = null;
+    this._scanEditorLoad = null;
+    this._correctingLibraryItem = false;
     this._docPages = []; // 書類モードで撮ったページ: { id, job }
   }
 
@@ -414,8 +422,7 @@ class QuietCamApp {
     };
   }
 
-  _needsWebGLPreview() {
-    if (!this.previewRenderer?.ok) return false;
+  _hasCustomPreviewEffect() {
     return (
       this.prefs.filterId !== 'original' ||
       Boolean(this.prefs.smartEnhance) ||
@@ -426,16 +433,33 @@ class QuietCamApp {
     );
   }
 
-  async init() {
-    this._registerServiceWorker();
-    this._buildFilterStrip();
-    this._buildZoomArcTicks();
-    this._setupPreviewResizeObserver();
-    this._syncToneDeckUI();
-    this._syncSettingsUI();
-    this._bindEvents();
-    this._setupPwaInstallPrompt();
+  _getPreviewRenderer() {
+    if (!this.previewRenderer) {
+      this.previewRenderer = new WebGLIspRenderer(this.els.previewCanvas, {
+        preserveDrawingBuffer: false,
+      });
+    }
+    return this.previewRenderer;
+  }
 
+  _getCaptureRenderer() {
+    if (!this.captureRenderer) {
+      this.captureRenderer = new WebGLIspRenderer(null, {
+        preserveDrawingBuffer: true,
+      });
+    }
+    return this.captureRenderer;
+  }
+
+  _needsWebGLPreview() {
+    if (!this._hasCustomPreviewEffect()) return false;
+    return Boolean(this._getPreviewRenderer()?.ok);
+  }
+
+  async init() {
+    this.camera.setOnCamerasReady((rearCameras) => {
+      this._updateLensSelector(rearCameras);
+    });
     this.camera.setOnTrackEnded(() => {
       this._stopPreviewLoop();
       this._releaseWakeLock();
@@ -446,6 +470,7 @@ class QuietCamApp {
             !document.hidden &&
             this._pausedByBackground &&
             !this.camera.isStreamHealthy() &&
+            !this._isLaunchingCamera &&
             !this._isResumingCamera &&
             !this.els.permOverlay.classList.contains('is-open')
           ) {
@@ -455,8 +480,20 @@ class QuietCamApp {
       }
     });
 
-    this._setupQrScanner();
-    this._setupNightDetector();
+    this._setupPreviewResizeObserver();
+    this._bindEvents();
+    this._applyMode('photo');
+    this._applyPreviewVisuals();
+
+    // Start camera immediately; pre-warm stream from index.html is consumed without waiting for IndexedDB or secondary UI setup
+    const cameraReady = this.launchCamera();
+
+    // Secondary UI, settings sync, SW, and update checker run concurrently while camera warms up
+    this._buildZoomArcTicks();
+    this._syncToneDeckUI();
+    this._syncSettingsUI();
+    this._setupPwaInstallPrompt();
+    this._registerServiceWorker();
     this._setupPdf();
     this._setupUpdateCheck();
 
@@ -469,18 +506,27 @@ class QuietCamApp {
       this.level.setLevelEnabled(true, { fromUserGesture: false });
     }
 
-    this._applyMode('photo');
-    this._applyPreviewVisuals();
+    cameraReady.finally(() => {
+      this._setupQrScanner();
+      this._setupNightDetector();
+    });
 
-    // カメラの起動は、ストレージの初期化やライブラリ一覧を待たない。
-    const cameraReady = this.launchCamera();
+    // Render existing gallery thumbnail/badge via O(1) cursor query before full list hydration completes
+    getLatestMediaSummary()
+      .then(({ count, latest }) => {
+        if (!this._pendingSaveCount && this._optimisticMediaCount === 0) {
+          this._updateGalleryThumbQuick(count > 0 ? latest : null, count);
+        }
+      })
+      .catch(() => {});
+
     const galleryReady = this.gallery.refresh({ notify: false })
       .then(() => {
-        // 読み込み中に撮った写真のサムネイルを、古い一覧の先頭で上書きしない。
+        // Preserve freshly taken photo thumbnail if a shot occurred while library loaded
         if (!this._pendingSaveCount) this._updateGalleryThumb(this.gallery.allItems);
       })
       .catch((err) => console.warn('ライブラリの読み込みに失敗', err));
-    // 読み込み後に保存・削除・ライブラリ表示を行い、件数の更新順序を守る。
+    // Preserve save/delete queue ordering behind initial gallery load
     this._saveQueue = galleryReady;
     await Promise.all([cameraReady, galleryReady]);
   }
@@ -699,9 +745,10 @@ class QuietCamApp {
     const dz = this.camera.getDigitalZoom();
     const scaleX = mirror ? -dz : dz;
     this.els.video.style.transform = `scale(${scaleX.toFixed(4)}, ${dz.toFixed(4)})`;
-    this.els.video.style.filter = this.previewRenderer?.ok
-      ? 'none'
-      : buildCssFilter(this.prefs.filterId, this.visualEvOffset, this._getTuning()) || 'none';
+    this.els.video.style.filter =
+      this.previewRenderer && !this.previewRenderer.ok
+        ? buildCssFilter(this.prefs.filterId, this.visualEvOffset, this._getTuning()) || 'none'
+        : 'none';
   }
 
   _renderPreviewFrameOnce() {
@@ -728,7 +775,8 @@ class QuietCamApp {
       sceneStats: null,
     });
 
-    const ok = this.previewRenderer.render({
+    const renderer = this._getPreviewRenderer();
+    const ok = renderer?.render({
       source: video,
       srcWidth: vw,
       srcHeight: vh,
@@ -784,17 +832,26 @@ class QuietCamApp {
       }
       this._stopPreviewLoop();
       this._releaseWakeLock();
-      if (this.camera.getStream()) {
-        this.camera.stopCamera();
-        this._pausedByBackground = true;
-      }
+      if (this._bgStopTimer) clearTimeout(this._bgStopTimer);
+      this._bgStopTimer = setTimeout(() => {
+        this._bgStopTimer = null;
+        if (document.hidden && this.camera.getStream()) {
+          this.camera.stopCamera();
+          this._pausedByBackground = true;
+        }
+      }, 4000);
       return;
     }
     this._handleForegroundResume();
   }
 
   _handleForegroundResume() {
+    if (this._bgStopTimer) {
+      clearTimeout(this._bgStopTimer);
+      this._bgStopTimer = null;
+    }
     this._requestWakeLock();
+    if (this._isLaunchingCamera) return;
     if (
       (this._pausedByBackground || !this.camera.isStreamHealthy()) &&
       !this.els.permOverlay.classList.contains('is-open') &&
@@ -835,9 +892,14 @@ class QuietCamApp {
   }
 
   async _launchCameraNow() {
+    if (this._bgStopTimer) {
+      clearTimeout(this._bgStopTimer);
+      this._bgStopTimer = null;
+    }
     this.els.permOverlay.classList.remove('is-open');
     this._pausedByBackground = false;
     this._stopPreviewLoop();
+    this._isLaunchingCamera = true;
     try {
       const info = await this.camera.startCamera({
         facingMode: this.camera.facingMode,
@@ -867,6 +929,8 @@ class QuietCamApp {
       );
     } catch (err) {
       this._showPermissionOverlay(err);
+    } finally {
+      this._isLaunchingCamera = false;
     }
   }
 
@@ -893,7 +957,7 @@ class QuietCamApp {
     const d = this.camera.getDiagnostics();
     const engineLabel = this._needsWebGLPreview()
       ? 'WebGL ISP'
-      : this.previewRenderer?.ok
+      : !this.previewRenderer || this.previewRenderer.ok
       ? 'ネイティブ高速'
       : '標準';
     this.els.settingsSensorInfo.textContent = `${d.width}×${d.height} · ${d.frameRate}fps · ${engineLabel}`;
@@ -915,6 +979,12 @@ class QuietCamApp {
       }
       this.els.settingLensSelect.appendChild(opt);
     });
+  }
+
+  _ensureFilterStripBuilt() {
+    if (this._filterStripBuilt) return;
+    this._filterStripBuilt = true;
+    this._buildFilterStrip();
   }
 
   _buildFilterStrip() {
@@ -959,23 +1029,25 @@ class QuietCamApp {
   }
 
   _syncFilterChips() {
+    if (!this._filterStripBuilt) return;
     this.els.filterStrip.querySelectorAll('.filter-chip').forEach((el) => {
       el.classList.toggle('is-active', el.dataset.filter === this.prefs.filterId);
     });
   }
 
   _scheduleFilterPreviews() {
-    if (!this.trayOpen) return;
+    if (!this.trayOpen || !this._filterStripBuilt) return;
     if (this._filterPreviewTimer) clearTimeout(this._filterPreviewTimer);
     this._filterPreviewTimer = setTimeout(() => {
       this._filterPreviewTimer = null;
-      if (this.trayOpen) {
+      if (this.trayOpen && this._filterStripBuilt) {
         this._updateFilterPreviews();
       }
     }, 160);
   }
 
   _updateFilterPreviews() {
+    if (!this._filterStripBuilt) return;
     if (!this.els.video || this.els.video.readyState < 2 || !this.els.video.videoWidth) return;
     const vw = this.els.video.videoWidth;
     const vh = this.els.video.videoHeight;
@@ -1253,8 +1325,8 @@ class QuietCamApp {
       this._handleVisibilityChange();
     });
 
-    window.addEventListener('pageshow', () => {
-      if (!document.hidden) {
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted && !document.hidden) {
         this._handleForegroundResume();
       }
     });
@@ -1885,7 +1957,7 @@ class QuietCamApp {
         smartEnhance: this.prefs.smartEnhance,
         night,
         sceneStats,
-        ispRenderer: this.captureRenderer,
+        ispRenderer: this._getCaptureRenderer(),
         isBurst,
         bestShot: this.prefs.bestShot,
       });
@@ -2025,7 +2097,7 @@ class QuietCamApp {
         tuning: this._getTuning(),
         smartEnhance: this.prefs.smartEnhance,
         getSceneStats: null,
-        ispRenderer: this.captureRenderer,
+        ispRenderer: this._getCaptureRenderer(),
         onTick: (ms) => {
           this.els.recTimerText.textContent = formatDuration(ms);
         },
@@ -2210,6 +2282,21 @@ class QuietCamApp {
     });
   }
 
+  _loadScanEditor() {
+    if (!this._scanEditorLoad) {
+      this._scanEditorLoad = loadDocumentTool(() => import('./scan-editor.js'), '台形補正')
+        .then(({ ScanEditor }) => {
+          this.scanEditor = new ScanEditor();
+          return this.scanEditor;
+        })
+        .catch((err) => {
+          this._scanEditorLoad = null;
+          throw err;
+        });
+    }
+    return this._scanEditorLoad;
+  }
+
   /**
    * 書類モードで撮った写真の台形補正。四隅を確かめてもらい、補正した写真を別に保存して、
    * それを PDF に使う（元の写真はライブラリに残す）。
@@ -2221,7 +2308,8 @@ class QuietCamApp {
     entry.job = (async () => {
       let chosen = record;
       try {
-        const picked = await this.scanEditor.open(record.blob);
+        const editor = await this._loadScanEditor();
+        const picked = await editor.open(record.blob);
         if (picked) chosen = await this._saveCorrectedCopy(record, picked);
       } catch (err) {
         console.warn('台形補正に失敗', err);
@@ -2237,23 +2325,29 @@ class QuietCamApp {
 
   /** ライブラリの写真を台形補正して、別の写真として保存する */
   async _correctLibraryItem(item) {
-    if (this.scanEditor.isOpen) return;
+    if (this._correctingLibraryItem || this.scanEditor?.isOpen) return;
+    this._correctingLibraryItem = true;
     try {
       const blob = item.blob || (await getMediaBlob(item.id));
       if (!blob) throw new Error('写真を読み込めませんでした');
-      const picked = await this.scanEditor.open(blob);
+      const editor = await this._loadScanEditor();
+      if (editor.isOpen) return;
+      const picked = await editor.open(blob);
       if (!picked) return;
       const saved = await this._saveCorrectedCopy(item, picked);
       await this.gallery.showItemById(saved.id);
       this.showToast('補正した写真を保存しました（元の写真も残っています）');
     } catch (err) {
       this.showToast(err?.message || '台形補正に失敗しました');
+    } finally {
+      this._correctingLibraryItem = false;
     }
   }
 
   async _saveCorrectedCopy(original, { corners, source }) {
     let canvas;
     try {
+      const { warpDocument } = await loadDocumentTool(() => import('./docscan.js'), '台形補正');
       canvas = warpDocument(source, corners, { maxEdge: 3000 });
     } finally {
       source.close?.();
@@ -2332,6 +2426,7 @@ class QuietCamApp {
     this.els.pdfModal.classList.add('is-open');
     this.els.pdfModal.setAttribute('aria-hidden', 'false');
     try {
+      const { buildImagePdf, preparePdfImage } = await loadDocumentTool(() => import('./pdf.js'), 'PDF機能');
       const pdfPages = [];
       for (const [index, page] of pages.entries()) {
         if (runId !== this._pdfRunId) return;
@@ -2493,6 +2588,7 @@ class QuietCamApp {
     this.els.app.classList.toggle('is-tray-open', this.trayOpen);
     this.els.chevronTray.classList.toggle('is-open', this.trayOpen);
     if (this.trayOpen) {
+      this._ensureFilterStripBuilt();
       this._updateFilterPreviews();
       this._syncToneDeckUI();
     }
@@ -2563,12 +2659,24 @@ class QuietCamApp {
   }
 
   _updateGalleryThumbQuick(record, count) {
+    const total = Math.max(0, Number(count) || 0);
+    const nextId = record?.id || null;
+    if (
+      total > 0 &&
+      nextId &&
+      this._optimisticMediaCount === total &&
+      this._lastThumbId === nextId &&
+      this._lastThumbUrl
+    ) {
+      return;
+    }
+
     if (this._lastThumbUrl) {
       URL.revokeObjectURL(this._lastThumbUrl);
       this._lastThumbUrl = null;
     }
 
-    const total = Math.max(0, Number(count) || 0);
+    this._lastThumbId = nextId;
     this._optimisticMediaCount = total;
 
     if (!record || total <= 0) {
@@ -2720,8 +2828,14 @@ class QuietCamApp {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+const boot = () => {
+  if (window.__quietCam) return;
   const app = new QuietCamApp();
   window.__quietCam = app;
   app.init();
-});
+};
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot, { once: true });
+} else {
+  boot();
+}

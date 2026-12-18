@@ -54,20 +54,20 @@ with sync_playwright() as playwright:
     page.on("framenavigated", lambda frame: navigations.append(frame.url) if frame==page.main_frame else None)
     # A neutral page seeds the previous app's caches and an unrelated same-origin cache.
     page.goto(url + "manifest.webmanifest")
-    page.evaluate("""async()=>{for(const n of ['quietcam-shell-v27','quietcam-ocr-v1','other-app-cache'])await caches.open(n)}""")
+    page.evaluate("""async()=>{for(const n of ['quietcam-shell-v28','quietcam-ocr-v1','other-app-cache'])await caches.open(n)}""")
     navigations.clear()
     page.goto(url)
     page.wait_for_function("!!navigator.serviceWorker.controller")
     page.wait_for_function("document.querySelector('#viewfinder video')?.readyState>=2 || document.querySelector('video')?.readyState>=2")
     assert len(navigations)==1 and page.evaluate("!self.crossOriginIsolated")
-    page.wait_for_function("async()=>{const k=await caches.keys();return k.includes('quietcam-shell-v28')&&k.includes('other-app-cache')&&!k.includes('quietcam-shell-v27')&&!k.includes('quietcam-ocr-v1')}")
-    assert sorted(page.evaluate("caches.keys()"))==['other-app-cache','quietcam-shell-v28']
+    page.wait_for_function("async()=>{const k=await caches.keys();return k.includes('quietcam-shell-v29')&&k.includes('other-app-cache')&&!k.includes('quietcam-shell-v28')&&!k.includes('quietcam-ocr-v1')}")
+    assert sorted(page.evaluate("caches.keys()"))==['other-app-cache','quietcam-shell-v29']
     page.evaluate("__quietCam._checkForUpdate({manual:true})")
     assert page.locator("#settings-update-status").inner_text()=="最新のバージョンです"
     # The mode switch retained defaults and ignored the obsolete OCR preference.
     assert page.evaluate("__quietCam.prefs.resolutionPreset") == "std"
     assert page.locator("#setting-ocr-accurate").count() == 0
-    assert page.locator("#settings-version").inner_text() == "28"
+    assert page.locator("#settings-version").inner_text() == "29"
 
     # One current split record and one legacy record containing its image inline.
     page.evaluate("""async()=>{
